@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import { ProfileProvider, useProfile } from "@/context/ProfileContext";
+import { useUser } from "@/context/UserContext";
+import { VerifiedBadge } from "@/components/ui/VerifiedBadge";
 import { useTranslations, useLocale } from "next-intl";
 import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
@@ -38,6 +40,7 @@ function ProfileSidebarNavigation() {
   const t = useTranslations("profile");
   const tCommon = useTranslations("common");
 
+  const { isCurrentVerified } = useUser();
   const {
     userData,
     formData,
@@ -48,6 +51,9 @@ function ProfileSidebarNavigation() {
     handleLogout,
     businessProfile,
   } = useProfile();
+
+  const isVerified = isCurrentVerified ?? (activeMode === "BUSINESS" ? Boolean(businessProfile?.isVerified) : Boolean(userData?.isVerified));
+  const badgeType = activeMode === "BUSINESS" ? "BUSINESS" : "USER";
 
   const isRouteActive = (route: string) => {
     if (route === "/profile/edit" && (pathname === "/profile" || pathname === "/profile/edit")) {
@@ -95,12 +101,13 @@ function ProfileSidebarNavigation() {
         </div>
         <div className="flex items-center gap-1.5 justify-center">
           <h2 className="text-[16px] font-bold text-[#0F172A] dark:text-[#E9EDEF]">
-            {userData?.profile?.displayName || formData.displayName || "Fandy Eve"}
+            {userData?.profile?.displayName || formData.displayName || "User"}
           </h2>
-          {activeMode === "BUSINESS" && businessProfile?.isVerified && (
-            <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-xs" title="Verified Business Account">
-              <Check className="h-2.5 w-2.5" strokeWidth={3} />
-            </span>
+          {isVerified && (
+            <VerifiedBadge
+              type={badgeType}
+              size="sm"
+            />
           )}
         </div>
         <p className="text-[12px] font-medium text-slate-500 dark:text-[#8696A0] mt-1">{formData.phone || "+111 xxx 2345"}</p>
@@ -112,10 +119,13 @@ function ProfileSidebarNavigation() {
             {businessProfile?.companyName || formData.companyName || "techzone"}
           </span>
         )}
-        {activeMode === "BUSINESS" && businessProfile?.isVerified ? (
-          <div className="mt-1.5 rounded-full bg-[#2563EB] px-3 py-1 text-[10px] font-bold text-white flex items-center gap-1 shadow-xs">
+        {isVerified ? (
+          <div className={cn(
+            "mt-1.5 rounded-full px-3 py-1 text-[10px] font-bold text-white flex items-center gap-1 shadow-xs",
+            activeMode === "BUSINESS" ? "bg-emerald-600" : "bg-[#2563EB]"
+          )}>
             <ShieldCheck className="h-3 w-3" />
-            Verified Business
+            {activeMode === "BUSINESS" ? "Verified Business (KYB)" : "Verified Identity (KYC)"}
           </div>
         ) : (
           <div className="mt-1.5 rounded-full bg-[#EEF2FF] dark:bg-[#202C33] px-3 py-1 text-[10px] font-bold text-[#2563EB] dark:text-[#38BDF8]">
@@ -157,10 +167,10 @@ function ProfileSidebarNavigation() {
             {activeMode === "BUSINESS" ? (
               <>
                 <button
-                  onClick={() => router.push("/business/verification")}
+                  onClick={() => router.push("/profile/verification")}
                   className={cn(
                     "flex items-center justify-between rounded-xl border p-3 transition-colors",
-                    isRouteActive("/business/verification")
+                    isRouteActive("/profile/verification")
                       ? "border-blue-200 bg-[#EEF2FF] dark:border-[#2563EB]/40 dark:bg-[#2563EB]/20"
                       : "border-slate-100 dark:border-[#222D34] bg-white dark:bg-[#182229] hover:bg-slate-50 dark:hover:bg-[#202C33]"
                   )}
@@ -173,7 +183,7 @@ function ProfileSidebarNavigation() {
                       <div className="flex items-center gap-1.5">
                         <span className={cn(
                           "text-[13px] font-bold",
-                          isRouteActive("/business/verification") ? "text-[#2563EB] dark:text-[#38BDF8]" : "text-[#0F172A] dark:text-[#E9EDEF]"
+                          isRouteActive("/profile/verification") ? "text-[#2563EB] dark:text-[#38BDF8]" : "text-[#0F172A] dark:text-[#E9EDEF]"
                         )}>Verified Business Account</span>
                         {businessProfile?.isVerified && (
                           <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-xs">
@@ -408,34 +418,6 @@ function ProfileSidebarNavigation() {
                 )} />
               </div>
             </div>
-
-            {activeMode === "BUSINESS" && (
-              <button
-                onClick={() => router.push("/profile/dashboard")}
-                className={cn(
-                  "flex items-center justify-between rounded-xl border p-3 transition-colors",
-                  isRouteActive("/profile/dashboard")
-                    ? "border-blue-200 bg-[#EEF2FF] dark:border-[#2563EB]/40 dark:bg-[#2563EB]/20"
-                    : "border-slate-100 dark:border-[#222D34] bg-white dark:bg-[#182229] hover:bg-slate-50 dark:hover:bg-[#202C33]"
-                )}
-              >
-                <div className="flex items-center gap-3">
-                  <div className={cn(
-                    "flex h-8 w-8 items-center justify-center rounded-lg bg-[#EEF2FF] dark:bg-[#2563EB]/20 text-[#2563EB] dark:text-[#38BDF8]"
-                  )}>
-                    <Briefcase className="h-4.5 w-4.5" />
-                  </div>
-                  <div className="flex flex-col items-start leading-tight">
-                    <span className={cn(
-                      "text-[13px] font-bold",
-                      isRouteActive("/profile/dashboard") ? "text-[#2563EB] dark:text-[#38BDF8]" : "text-[#0F172A] dark:text-[#E9EDEF]"
-                    )}>{tCommon("business_dashboard")}</span>
-                    <span className="text-[11px] font-medium text-slate-500 dark:text-[#8696A0] mt-0.5">{t("analytical_insight")}</span>
-                  </div>
-                </div>
-                <ChevronRight className="h-4 w-4 text-slate-400 dark:text-[#8696A0]" />
-              </button>
-            )}
           </div>
         </div>
 

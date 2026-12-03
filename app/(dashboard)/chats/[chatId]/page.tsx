@@ -32,6 +32,8 @@ import { resolveDisplayName } from "@/utils/resolveDisplayName";
 import { useCallContext } from "@/components/providers/CallContext";
 import { ChatOptionsMenu } from "@/components/chat/ChatOptionsMenu";
 import { MessageBubble } from "@/components/chat/MessageBubble";
+import { ChatDateDivider } from "@/components/chat/ChatDateDivider";
+import { isSameDay, formatMessageDateDivider } from "@/utils/dateFormatter";
 import { ChatInput } from "@/components/chat/ChatInput";
 import { MediaGallery } from "@/components/chat/MediaGallery";
 import { MediaPreviewModal } from "@/components/chat/MediaPreviewModal";
@@ -194,11 +196,6 @@ function ChatRouter() {
 
   const [isGroup, setIsGroup] = useState<boolean>(() => {
     if (typeParam === "group") return true;
-    if (typeof window !== "undefined" && conversationId) {
-      const cached = localStorage.getItem(`is_group_${conversationId}`);
-      if (cached === "true") return true;
-      if (cached === "false") return false;
-    }
     return false;
   });
 
@@ -209,6 +206,13 @@ function ChatRouter() {
         localStorage.setItem(`is_group_${conversationId}`, "true");
       }
       return;
+    }
+    if (typeof window !== "undefined" && conversationId) {
+      const cached = localStorage.getItem(`is_group_${conversationId}`);
+      if (cached === "true") {
+        setIsGroup(true);
+        return;
+      }
     }
     // Auto-detect if this ID belongs to a group when recipientId and bizHandle are absent
     if (!recipientIdFromQuery && !bizHandle && conversationId) {
@@ -254,7 +258,7 @@ function ChatRoomPageContent() {
   const basePath = pathname.startsWith("/business") ? "/business/chats" : "/chats";
   const { initiateCall } = useCallContext();
   const { isUserOnline } = usePresence();
-  const { getContact, refetchContacts } = useContacts();
+  const { contacts, getContact, refetchContacts } = useContacts();
 
   // The route param is the CONVERSATION ID
   const conversationId = params.chatId as string;
@@ -278,7 +282,9 @@ function ChatRoomPageContent() {
 
   // ── State ──────────────────────────────────────────────────────────────────
   const [currentUserId, setCurrentUserId] = useState<string>("");
-  const [recipientId, setRecipientId] = useState<string>(recipientIdFromQuery);
+  const [recipientId, setRecipientId] = useState<string>(() => {
+    return recipientIdFromQuery || "";
+  });
   const [isInitializing, setIsInitializing] = useState(true);
   const [recipient, setRecipient] = useState<UserProfile | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -291,7 +297,23 @@ function ChatRoomPageContent() {
 
   useEffect(() => {
     setIsMounted(true);
-  }, []);
+    if (!recipientId && conversationId && typeof window !== "undefined") {
+      try {
+        const cached = sessionStorage.getItem(`active_peer_${conversationId}`);
+        if (cached && cached !== "null" && cached !== "undefined") {
+          setRecipientId(cached);
+        }
+      } catch {}
+    }
+  }, [conversationId, recipientId]);
+
+  useEffect(() => {
+    if (recipientId && recipientId !== "null" && recipientId !== "undefined" && typeof window !== "undefined" && conversationId) {
+      try {
+        sessionStorage.setItem(`active_peer_${conversationId}`, recipientId);
+      } catch {}
+    }
+  }, [conversationId, recipientId]);
 
   // B2C: track whether we know the bizHandle for this conversation
   // (needed to route ALL subsequent messages through contactBusiness REST API).
@@ -389,13 +411,18 @@ function ChatRoomPageContent() {
             if (conv?.otherUserId) {
               finalRecipientId = conv.otherUserId;
               setRecipientId(finalRecipientId);
+              if (typeof window !== "undefined" && conversationId) {
+                try {
+                  sessionStorage.setItem(`active_peer_${conversationId}`, finalRecipientId);
+                } catch {}
+              }
 
               const contact = getContact(conv.otherUserId);
               const resolved = resolveDisplayName(
                 {
                   userId: conv.otherUserId,
                   phone: contact?.phoneNumber,
-                  profileDisplayName: conv.otherUserName,
+                  profileDisplayName: contact?.customName || contact?.displayName || conv.otherUserName,
                 },
                 contact
               );
@@ -403,6 +430,9 @@ function ChatRoomPageContent() {
               setIsRecipientInContacts(Boolean(contact || resolved.isSaved));
 
               const recipientName = resolved.title || conv.otherUserName || "Unknown";
+              const isVerifiedPeer = Boolean((conv as any).isVerified || contact?.isVerified);
+              const peerAccountType = (conv as any).accountType || (contact as any)?.accountType || "USER";
+
               setRecipient({
                 id: conv.otherUserId,
                 name: recipientName,
@@ -411,8 +441,8 @@ function ChatRoomPageContent() {
                   contact?.avatarUrl ||
                   `https://ui-avatars.com/api/?name=${encodeURIComponent(recipientName)}&background=F4F6FC&color=3B58F5`,
                 isOnline: conv.otherUserOnline || false,
-                isVerified: (conv as any).isVerified,
-                accountType: (conv as any).accountType,
+                isVerified: isVerifiedPeer,
+                accountType: peerAccountType,
                 phone: contact?.phoneNumber || undefined,
               });
               setIsInitializing(false);
@@ -425,13 +455,18 @@ function ChatRoomPageContent() {
 
         if (finalRecipientId && finalRecipientId !== "null" && finalRecipientId !== "undefined") {
           setRecipientId(finalRecipientId);
+          if (typeof window !== "undefined" && conversationId) {
+            try {
+              sessionStorage.setItem(`active_peer_${conversationId}`, finalRecipientId);
+            } catch {}
+          }
 
           const contact = getContact(finalRecipientId);
           const resolved = resolveDisplayName(
             {
               userId: finalRecipientId,
               phone: contact?.phoneNumber,
-              profileDisplayName: contact?.displayName,
+              profileDisplayName: contact?.customName || contact?.displayName,
             },
             contact
           );
@@ -439,6 +474,9 @@ function ChatRoomPageContent() {
           setIsRecipientInContacts(Boolean(contact || resolved.isSaved));
 
           const displayName = resolved.title || "Chat";
+          const isVerifiedPeer = Boolean(contact?.isVerified);
+          const peerAccountType = (contact as any)?.accountType || "USER";
+
           setRecipient({
             id: finalRecipientId,
             name: displayName,
@@ -446,8 +484,8 @@ function ChatRoomPageContent() {
               contact?.avatarUrl ||
               `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=F4F6FC&color=3B58F5`,
             isOnline: false,
-            isVerified: contact?.isVerified || false,
-            accountType: "USER",
+            isVerified: isVerifiedPeer,
+            accountType: peerAccountType,
             phone: contact?.phoneNumber || undefined,
           });
 
@@ -480,6 +518,65 @@ function ChatRoomPageContent() {
     init();
   }, [conversationId, recipientIdFromQuery, isBizChat]);
 
+  // ── Reactive Contact & Recipient Sync ─────────────────────────────────────
+  // Reactively re-evaluates contact status and display name when ContactsContext
+  // finishes loading or updating asynchronously over the network.
+  useEffect(() => {
+    if (!recipientId || isBizChat) return;
+
+    const contact = getContact(recipientId);
+    // A user is a saved contact if a formal contact record exists (not a synthetic direct conversation)
+    const isSaved = Boolean(contact && (!contact.id || !contact.id.startsWith("conv_")));
+
+    setIsRecipientInContacts(isSaved);
+
+    if (contact) {
+      const resolved = resolveDisplayName(
+        {
+          userId: recipientId,
+          phone: contact.phoneNumber,
+          profileDisplayName: contact.customName || contact.displayName || recipient?.name?.replace(/^~/, ""),
+        },
+        contact
+      );
+
+      setRecipient((prev) => {
+        const newName = resolved.title || prev?.name || contact.customName || contact.displayName || "Unknown";
+        const newVerified = Boolean(contact.isVerified || prev?.isVerified);
+        const newAccountType = (contact as any).accountType || prev?.accountType;
+        if (
+          prev &&
+          prev.name === newName &&
+          prev.phone === contact.phoneNumber &&
+          (prev.avatarUrl === contact.avatarUrl || !contact.avatarUrl) &&
+          prev.isVerified === newVerified &&
+          prev.accountType === newAccountType
+        ) {
+          return prev;
+        }
+        if (!prev) {
+          return {
+            id: recipientId,
+            name: newName,
+            phone: contact.phoneNumber || undefined,
+            avatarUrl: contact.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(newName)}&background=F4F6FC&color=3B58F5`,
+            isOnline: false,
+            isVerified: newVerified,
+            accountType: newAccountType,
+          };
+        }
+        return {
+          ...prev,
+          name: newName,
+          phone: contact.phoneNumber || prev.phone,
+          avatarUrl: contact.avatarUrl || prev.avatarUrl,
+          isVerified: newVerified,
+          accountType: newAccountType,
+        };
+      });
+    }
+  }, [recipientId, contacts, getContact, isBizChat, recipient?.name]);
+
   const {
     messages,
     sendMessage,
@@ -495,6 +592,10 @@ function ChatRoomPageContent() {
     handleTyping,
     requestManualResend,
     recipientPublicKey,
+    loadMoreMessages,
+    hasMoreMessages,
+    isLoadingMore,
+    retryMessage,
   } = useChat(conversationId, currentUserId, recipientId, isBizChat);
 
   // ── Disappear ticker ─────────────────────────────────────────────────────
@@ -541,12 +642,23 @@ function ChatRoomPageContent() {
 
   const isAtBottomRef = useRef(true);
   const prevCountRef = useRef(0);
+  const isPaginatingRef = useRef(false);
+  const prevScrollHeightRef = useRef(0);
 
   const handleScroll = useCallback(() => {
     if (!parentRef.current) return;
     const { scrollTop, scrollHeight, clientHeight } = parentRef.current;
     isAtBottomRef.current = scrollHeight - scrollTop - clientHeight < 120;
-  }, []);
+
+    // Trigger loading older messages when user scrolls near the top
+    if (scrollTop < 80 && hasMoreMessages && !isLoadingMore && !isPaginatingRef.current) {
+      isPaginatingRef.current = true;
+      prevScrollHeightRef.current = scrollHeight;
+      loadMoreMessages().finally(() => {
+        isPaginatingRef.current = false;
+      });
+    }
+  }, [hasMoreMessages, isLoadingMore, loadMoreMessages]);
 
   const scrollToBottom = useCallback(
     (behavior: "smooth" | "auto" = "smooth") => {
@@ -583,6 +695,18 @@ function ChatRoomPageContent() {
   useEffect(() => {
     if (visibleMsgs.length === 0) return;
     const isInitial = prevCountRef.current === 0;
+
+    if (isPaginatingRef.current) {
+      if (parentRef.current && prevScrollHeightRef.current > 0) {
+        const heightDiff = parentRef.current.scrollHeight - prevScrollHeightRef.current;
+        parentRef.current.scrollTop = heightDiff;
+        prevScrollHeightRef.current = 0;
+      }
+      isPaginatingRef.current = false;
+      prevCountRef.current = visibleMsgs.length;
+      return;
+    }
+
     prevCountRef.current = visibleMsgs.length;
 
     if (isInitial || isAtBottomRef.current) {
@@ -622,12 +746,12 @@ function ChatRoomPageContent() {
       setIsAddingContact(true);
       await ContactService.addMutualContact(recipientId);
       setIsRecipientInContacts(true);
-      void refetchContacts();
+      await refetchContacts();
       toast.success("Added to contacts");
     } catch (err: any) {
       if (err?.response?.status === 409) {
         setIsRecipientInContacts(true);
-        void refetchContacts();
+        await refetchContacts();
         toast.info("User is already in your contacts");
       } else {
         toast.error("Failed to add contact");
@@ -824,12 +948,6 @@ function ChatRoomPageContent() {
                   size={40}
                   className="shadow-xs"
                 />
-                {(!blockStatus?.isBlocked && ((isMounted && isUserOnline(recipientId)) || recipient?.isOnline)) && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white dark:border-[#202C33] bg-[#25D366]"
-                  />
-                )}
               </div>
               <div className="flex flex-col">
                 <div className="flex items-center gap-1.5">
@@ -874,7 +992,7 @@ function ChatRoomPageContent() {
                   recipient?.avatarUrl,
                 )
               }
-              disabled={!recipientId || blockStatus?.isBlocked}
+              disabled={!isMounted || !recipientId || blockStatus?.isBlocked}
               className="flex h-9 w-9 items-center justify-center rounded-full text-[#54656F] dark:text-[#8696A0] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#00A884] dark:hover:text-[#00A884] transition-colors disabled:opacity-50"
               title="Video call"
             >
@@ -890,13 +1008,13 @@ function ChatRoomPageContent() {
                   recipient?.avatarUrl,
                 )
               }
-              disabled={!recipientId || blockStatus?.isBlocked}
+              disabled={!isMounted || !recipientId || blockStatus?.isBlocked}
               className="flex h-9 w-9 items-center justify-center rounded-full text-[#54656F] dark:text-[#8696A0] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#00A884] dark:hover:text-[#00A884] transition-colors disabled:opacity-50"
               title="Audio call"
             >
               <Phone className="h-4.5 w-4.5" strokeWidth={1.8} />
             </button>
-            {recipientId && (
+            {isMounted && recipientId && (
               <ChatOptionsMenu
                 conversationId={conversationId}
                 peerId={recipientId}
@@ -1060,6 +1178,11 @@ function ChatRoomPageContent() {
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto p-4 sm:p-5 chat-canvas-bg custom-scrollbar relative"
       >
+        {isLoadingMore && (
+          <div className="flex items-center justify-center py-2 shrink-0">
+            <Loader2 className="h-5 w-5 animate-spin text-[#00A884]" />
+          </div>
+        )}
         {visibleMsgs.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full z-10 text-[#8F95B2]">
             {isReady || isBizChat ? (
@@ -1098,9 +1221,12 @@ function ChatRoomPageContent() {
             {rowVirtualizer.getVirtualItems().map((virtualRow) => {
               const msg = visibleMsgs[virtualRow.index];
               const index = virtualRow.index;
+              const prevMsg = index > 0 ? visibleMsgs[index - 1] : null;
+              const isFirstOfDay =
+                !prevMsg || !isSameDay(prevMsg.createdAt, msg.createdAt);
               const isMe = msg.senderId === currentUserId;
               const showTail =
-                index === 0 || visibleMsgs[index - 1]?.senderId !== msg.senderId;
+                index === 0 || isFirstOfDay || prevMsg?.senderId !== msg.senderId;
               const isPinned = pinnedMessages?.some((p: any) => p.messageId === msg.id);
 
               return (
@@ -1117,6 +1243,9 @@ function ChatRoomPageContent() {
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
                 >
+                  {isFirstOfDay && (
+                    <ChatDateDivider label={formatMessageDateDivider(msg.createdAt)} />
+                  )}
                   <MessageBubble
                     msg={msg}
                     isMe={isMe}
@@ -1126,6 +1255,7 @@ function ChatRoomPageContent() {
                     peerAvatar={isBizChat ? undefined : recipient?.avatarUrl}
                     onOpenSecurityCode={() => setIsSecurityCodeOpen(true)}
                     onManualResend={(msgId) => requestManualResend(msgId)}
+                    onRetry={(msgId) => retryMessage(msgId)}
                     disappearAfterSeconds={(msg as any).disappearAfterSeconds ?? disappearAfterSeconds ?? null}
                     onEdit={(msgId, newText) => editMessage(msgId, newText)}
                     isPinned={isPinned}
@@ -1246,6 +1376,8 @@ function ChatRoomPageContent() {
           avatarUrl={recipient.avatarUrl}
           isOnline={recipient.isOnline}
           phone={recipient.phone}
+          isVerified={recipient.isVerified}
+          accountType={recipient.accountType}
           isBlocked={blockStatus?.isBlocked}
           isBlockedByMe={blockStatus?.isBlockedByMe}
           onOpenSecurityCode={() => setIsSecurityCodeOpen(true)}

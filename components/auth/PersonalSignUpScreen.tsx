@@ -327,7 +327,7 @@ export default function PersonalSignUpScreen() {
           window.dispatchEvent(new CustomEvent('workspaceModeChanged', { detail: { mode: accountType } }));
         }
         await new Promise((r) => setTimeout(r, 50));
-        router.push(accountType === "BUSINESS" ? "/business/dashboard" : "/chats");
+        router.push(accountType === "BUSINESS" ? "/business/chats" : "/chats");
       } else {
         toast.error(
           data.error?.message ?? data.message ?? "Login failed."
@@ -581,7 +581,7 @@ export default function PersonalSignUpScreen() {
               <p className="text-center text-sm font-medium text-slate-500">
                 Already have an account?{" "}
                 <Link
-                  href="/auth/personal/login"
+                  href="/auth/personal/login?test=true"
                   className="font-bold text-[#2563EB] hover:underline"
                 >
                   Log in

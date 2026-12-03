@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import { getOptimizedImageUrl, getRawMediaUrl } from "@/utils/image";
 import { VoiceMessagePlayer } from "./VoiceMessagePlayer";
 import { VerifiedBadge } from "@/components/ui/VerifiedBadge";
+import { formatFullDateTime } from "@/utils/dateFormatter";
 import { useContacts } from "@/context/ContactsContext";
 import { resolveDisplayName } from "@/utils/resolveDisplayName";
 import {
@@ -143,6 +144,7 @@ interface MessageBubbleProps {
     isSystem?: boolean;
     systemType?: string;
     isRetryExpired?: boolean;
+    status?: string;
   };
   isMe: boolean;
   showTail: boolean;
@@ -159,6 +161,7 @@ interface MessageBubbleProps {
   onScrollToMessage?: (messageId: string) => void;
   onOpenSecurityCode?: () => void;
   onManualResend?: (messageId: string) => void;
+  onRetry?: (messageId: string) => void;
   /** Per-message disappear timer in seconds, or null if not set. */
   disappearAfterSeconds?: number | null;
   currentUserId?: string;
@@ -181,6 +184,7 @@ export function MessageBubble({
   onScrollToMessage,
   onOpenSecurityCode,
   onManualResend,
+  onRetry,
   disappearAfterSeconds,
   currentUserId,
 }: MessageBubbleProps) {
@@ -244,6 +248,12 @@ export function MessageBubble({
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
 
   const getMessageStatus = () => {
+    if (msg.status === "WAITING_FOR_PEER_KEY") {
+      return "WAITING_FOR_PEER_KEY";
+    }
+    if (msg.status === "FAILED") {
+      return "FAILED";
+    }
     if (msg.id.startsWith("optimistic-") && (!msg.receipts || msg.receipts.length === 0)) {
       return "SENDING";
     }
@@ -597,7 +607,10 @@ export function MessageBubble({
               {subtitle}
             </span>
           </div>
-          <span className="text-[10px] text-[#8696A0] font-medium self-end ml-1">
+          <span
+            className="text-[10px] text-[#8696A0] font-medium self-end ml-1 cursor-default"
+            title={formatFullDateTime(msg.createdAt)}
+          >
             {formatTime(msg.createdAt)}
           </span>
         </div>
@@ -619,7 +632,10 @@ export function MessageBubble({
           isMe={isMe}
         />
         <div className={cn("flex items-center gap-1 mt-1 px-1", isMe ? "justify-end text-gray-500" : "justify-start text-gray-500")}>
-          <span className="text-[11px] font-medium">
+          <span
+            className="text-[11px] font-medium cursor-default"
+            title={formatFullDateTime(msg.createdAt)}
+          >
             {formatTime(msg.createdAt)}
           </span>
         </div>
@@ -638,14 +654,30 @@ export function MessageBubble({
     }
 
     if (msg.mediaType?.startsWith("image")) {
+      const rawUrl = getRawMediaUrl(msg.mediaUrl);
+      const displayUrl = getOptimizedImageUrl(msg.mediaUrl);
+
       return (
         <div className="relative mb-1">
-          <img
-            key={mediaKey}
-            src={getOptimizedImageUrl(msg.mediaUrl)}
-            alt="Attached Image"
-            className={cn("rounded-lg max-w-sm w-full cursor-pointer object-cover", isOptimistic && "opacity-70 blur-[2px]")}
-          />
+          <a
+            href={isOptimistic ? undefined : rawUrl}
+            target={isOptimistic ? undefined : "_blank"}
+            rel="noopener noreferrer"
+            className={cn("block", isOptimistic && "pointer-events-none")}
+          >
+            <img
+              key={mediaKey}
+              src={displayUrl}
+              alt="Attached Image"
+              onError={(e) => {
+                const target = e.currentTarget;
+                if (rawUrl && target.src !== rawUrl) {
+                  target.src = rawUrl;
+                }
+              }}
+              className={cn("rounded-lg max-w-sm w-full cursor-pointer object-cover transition-opacity hover:opacity-95", isOptimistic && "opacity-70 blur-[2px]")}
+            />
+          </a>
           {isOptimistic && (
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="bg-black/50 p-3 rounded-full text-white shadow-lg backdrop-blur-sm">
@@ -1112,11 +1144,35 @@ export function MessageBubble({
               <span>{formatCountdown(secondsLeft)}</span>
             </span>
           )}
-          <span className="text-[11px] font-medium flex items-center gap-1">
+          <span
+            className="text-[11px] font-medium flex items-center gap-1 cursor-default"
+            title={formatFullDateTime(msg.createdAt)}
+          >
             {msg.isEdited && <span className="italic font-normal">(edited)</span>}
             {formatTime(msg.createdAt)}
             {isMe && (
               <span className="ml-0.5 inline-flex items-center">
+                {status === "WAITING_FOR_PEER_KEY" && (
+                  <span
+                    className="inline-flex items-center gap-0.5 text-amber-500 dark:text-amber-400"
+                    title="Waiting for recipient device to wake up..."
+                  >
+                    <Clock className="w-3.5 h-3.5 animate-pulse" />
+                  </span>
+                )}
+                {status === "FAILED" && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRetry?.(msg.id);
+                    }}
+                    className="inline-flex items-center gap-0.5 text-red-500 hover:text-red-600 transition-colors cursor-pointer"
+                    title="Message delivery failed. Tap to retry."
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 {status === "SENDING" && <Clock className="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 animate-pulse" />}
                 {status === "SENT" && <Check className="w-4 h-4 text-gray-400 dark:text-gray-400" strokeWidth={2.2} />}
                 {status === "DELIVERED" && <CheckCheck className="w-4 h-4 text-gray-400 dark:text-gray-400" strokeWidth={2.2} />}

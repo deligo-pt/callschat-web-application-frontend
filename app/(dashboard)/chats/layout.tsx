@@ -1,14 +1,15 @@
 "use client";
 
-import { BusinessFeaturesMenu } from "@/components/business/BusinessFeaturesMenu";
-import { BusinessSidebar } from "@/components/business/BusinessSidebar";
 import { ExploreBusinessesModal } from "@/components/business/ExploreBusinessesModal";
+import { BusinessFeaturesMenu } from "@/components/business/BusinessFeaturesMenu";
 import { ActiveNowTray } from "@/components/chat/ActiveNowTray";
 import { NewMessageModal } from "@/components/chat/NewMessageModal";
 import { NotificationDropdown } from "@/components/notifications/NotificationDropdown";
 import { useSocket } from "@/components/providers/SocketProvider";
 import { usePresence } from "@/context/PresenceContext";
 import { useUser } from "@/context/UserContext";
+import { useContacts } from "@/context/ContactsContext";
+import { resolveDisplayName } from "@/utils/resolveDisplayName";
 import { cn } from "@/lib/utils";
 import { chatService } from "@/services/chat.service";
 import { groupService, GroupItem } from "@/services/group.service";
@@ -25,7 +26,7 @@ import { motion } from "framer-motion";
 import { Building2, Heart, Megaphone, MessageSquare, Search, Trash2, UserPlus, Check, CheckCheck, Clock, MessageSquarePlus, X, Filter, Sparkles, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import React, { Suspense, useCallback, useEffect, useState, useRef } from "react";
+import React, { Suspense, useCallback, useEffect, useState, useRef, useMemo } from "react";
 import { announcementService } from "@/services/announcement.service";
 import { ConversationContextMenu } from "@/components/chat/ConversationContextMenu";
 import { ContactService } from "@/services/contact.service";
@@ -41,6 +42,7 @@ interface Conversation {
   isVerified?: boolean;
   accountType?: string;
   isGroup?: boolean;
+  isOfficial?: boolean;
   groupName?: string | null;
   groupAvatar?: string | null;
   memberCount?: number;
@@ -109,11 +111,11 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
   // Using useSearchParams() is SSR-safe; useState initializer freezes the value so
   // subsequent query-param changes (e.g. ?recipientId=xxx) don't re-render this layout.
   const searchParams = useSearchParams();
-  const [viewParam] = useState(() => searchParams.get("view") || "");
 
   // Real-time presence — comes from the global PresenceProvider.
   const { isUserOnline } = usePresence();
   const { currentMode } = useUser();
+  const { getContact } = useContacts();
   const { socket } = useSocket();
   const currentUserIdRef = React.useRef(currentUserId);
   useEffect(() => { currentUserIdRef.current = currentUserId; }, [currentUserId]);
@@ -174,38 +176,47 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
           }))
         : [];
       const groupConvs: Conversation[] = (groupsRes?.success && Array.isArray(groupsRes?.data))
-        ? groupsRes.data.map((g: GroupItem) => ({
-            id: g.id,
-            updatedAt: g.updatedAt,
-            otherUserId: null,
-            otherUserName: g.name,
-            otherUserAvatar: g.avatarUrl,
-            otherUserOnline: false,
-            isGroup: true,
-            groupName: g.name,
-            groupAvatar: g.avatarUrl,
-            memberCount: g.memberCount,
-            myRole: g.myRole,
-            isFavourite: g.isFavourite,
-            isMuted: g.isMuted,
-            lastMessage: g.lastMessage
-              ? {
-                  id: g.lastMessage.id,
-                  senderId: g.lastMessage.senderId,
-                  senderName: g.lastMessage.senderName,
-                  ciphertext: g.lastMessage.ciphertext,
-                  nonce: g.lastMessage.nonce,
-                  mediaType: g.lastMessage.mediaType,
-                  mediaUrl: g.lastMessage.mediaUrl,
-                  isSystem: g.lastMessage.isSystem,
-                  systemEventType: g.lastMessage.systemEventType,
-                  systemMetadata: g.lastMessage.systemMetadata,
-                  pollQuestion: g.lastMessage.pollQuestion,
-                  receipts: g.lastMessage.receipts,
-                  createdAt: g.lastMessage.createdAt,
-                }
-              : null,
-          }))
+        ? groupsRes.data.map((g: GroupItem) => {
+            const lastActivity = g.lastMessage?.createdAt
+              ? Math.max(new Date(g.updatedAt).getTime(), new Date(g.lastMessage.createdAt).getTime())
+              : new Date(g.updatedAt).getTime();
+
+            return {
+              id: g.id,
+              updatedAt: new Date(lastActivity).toISOString(),
+              otherUserId: null,
+              otherUserName: g.name,
+              otherUserAvatar: g.avatarUrl,
+              otherUserOnline: false,
+              isGroup: true,
+              groupName: g.name,
+              groupAvatar: g.avatarUrl,
+              memberCount: g.memberCount,
+              myRole: g.myRole,
+              isFavourite: g.isFavourite,
+              isMuted: g.isMuted,
+              context: (g as any).context,
+              workspaceId: (g as any).workspaceId,
+              lastMessage: g.lastMessage
+                ? {
+                    id: g.lastMessage.id,
+                    senderId: g.lastMessage.senderId,
+                    senderName: g.lastMessage.senderName,
+                    ciphertext: g.lastMessage.ciphertext,
+                    nonce: g.lastMessage.nonce,
+                    mediaType: g.lastMessage.mediaType,
+                    mediaUrl: g.lastMessage.mediaUrl,
+                    isSystem: g.lastMessage.isSystem,
+                    systemEventType: g.lastMessage.systemEventType,
+                    systemMetadata: g.lastMessage.systemMetadata,
+                    previewText: (g.lastMessage as any).previewText || (g.lastMessage.systemMetadata as any)?.previewText || null,
+                    pollQuestion: g.lastMessage.pollQuestion,
+                    receipts: g.lastMessage.receipts,
+                    createdAt: g.lastMessage.createdAt,
+                  }
+                : null,
+            };
+          })
         : [];
 
       const merged = [...directConvs, ...groupConvs].sort(
@@ -338,6 +349,7 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!socket || conversations.length === 0) return;
     conversations.forEach((conv) => {
+      if (conv.isOfficial) return;
       if (conv.isGroup) {
         socket.emit("group:join_room", { groupId: conv.id });
       } else {
@@ -809,6 +821,7 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
    * Uses real-time tracking first, falls back to API-provided count.
    */
   const getUnreadCount = useCallback((conv: Conversation): number => {
+    if (conv.isOfficial) return unreadOfficialCount;
     if (!conv.lastMessage) return 0;
     if (conv.lastMessage.senderId === currentUserId) return 0;
 
@@ -816,22 +829,26 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
     const rtCount = realtimeUnreadCounts[conv.id];
     if (rtCount !== undefined) return rtCount;
 
-    // Fall back to API count
-    const apiCount = conv.unreadCount || 0;
-
     // Validate against lastReadMap: if already read, return 0
     const lastReadAt = lastReadMap[conv.id];
     if (lastReadAt && new Date(conv.lastMessage.createdAt) <= new Date(lastReadAt)) return 0;
 
-    return apiCount;
-  }, [currentUserId, lastReadMap, realtimeUnreadCounts]);
+    // Check message receipts: if seen by current user, return 0
+    const myReceipt = conv.lastMessage.receipts?.find((r) => r.userId === currentUserId);
+    if (myReceipt?.seenAt) return 0;
+
+    // Fall back to API count if provided and > 0, otherwise count as at least 1 unread message
+    const apiCount = conv.unreadCount || 0;
+    return apiCount > 0 ? apiCount : 1;
+  }, [currentUserId, lastReadMap, realtimeUnreadCounts, unreadOfficialCount]);
 
   /**
    * Returns true when the conversation has an unread last message.
    */
   const hasUnread = useCallback((conv: Conversation): boolean => {
+    if (conv.isOfficial) return unreadOfficialCount > 0;
     return getUnreadCount(conv) > 0;
-  }, [getUnreadCount]);
+  }, [getUnreadCount, unreadOfficialCount]);
 
   // Sync API unread counts into realtimeUnreadCounts on initial load
   useEffect(() => {
@@ -880,6 +897,16 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
   }, []);
 
   const handleToggleRead = (conv: Conversation) => {
+    if (conv.isOfficial) {
+      if (unreadOfficialCount > 0) {
+        setUnreadOfficialCount(0);
+        void announcementService.markAllAsRead().catch(() => {});
+      } else {
+        setUnreadOfficialCount(1);
+      }
+      return;
+    }
+
     const isCurrentlyUnread = hasUnread(conv);
     if (isCurrentlyUnread) {
       setRealtimeUnreadCounts((prev) => ({ ...prev, [conv.id]: 0 }));
@@ -1197,6 +1224,13 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
   };
 
   const getLastMessagePreview = (conv: Conversation) => {
+    // ── Official announcements use announcement preview ───────────────
+    if (conv.isOfficial) {
+      if (conv.lastMessage?.mediaType === "video") return "🎥 Video";
+      if (conv.lastMessage?.mediaType === "image") return "📷 Photo";
+      return conv.lastMessage?.previewText || latestAnnouncement?.title || "Official platform announcements & updates";
+    }
+
     // ── Typing indicator takes highest priority (WhatsApp behaviour) ──
     if (typingConvIds.has(conv.id)) {
       return "typing…";
@@ -1290,15 +1324,91 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
 
   const [chatFilter, setChatFilter] = useState<"all" | "unread" | "groups" | "business">("all");
 
-  const filteredConversations = conversations.filter((c) => {
-    const nameToMatch = c.isGroup ? (c.groupName || "") : c.otherUserName;
-    const matchesSearch = nameToMatch.toLowerCase().includes(searchQuery.toLowerCase());
-    if (!matchesSearch) return false;
-    if (chatFilter === "unread") return hasUnread(c);
-    if (chatFilter === "groups") return !!c.isGroup;
-    if (chatFilter === "business") return !c.isGroup && (c.workspaceId || c.context === "BUSINESS" || !c.otherUserId);
-    return true;
-  });
+  const officialConversation = useMemo<Conversation>(() => {
+    // If an announcement exists, use its published/created date.
+    // If no announcement exists yet, fallback to epoch so it naturally stays below active chats
+    // until a new broadcast arrives (which then updates its timestamp and floats it to the top).
+    const timestamp =
+      latestAnnouncement?.publishedAt ||
+      latestAnnouncement?.createdAt ||
+      "1970-01-01T00:00:00.000Z";
+
+    return {
+      id: "official",
+      updatedAt: timestamp,
+      otherUserId: null,
+      otherUserName: "CallsChat Official",
+      otherUserAvatar: null,
+      otherUserOnline: false,
+      isOfficial: true,
+      isVerified: true,
+      accountType: "BUSINESS",
+      unreadCount: unreadOfficialCount,
+      lastMessage: {
+        id: latestAnnouncement?.id || "official-latest",
+        senderId: "system",
+        senderName: "CallsChat Official",
+        ciphertext: null,
+        nonce: null,
+        previewText:
+          latestAnnouncement?.title ||
+          "Official platform announcements & updates",
+        mediaType:
+          latestAnnouncement?.mediaType === "VIDEO"
+            ? "video"
+            : latestAnnouncement?.mediaType === "IMAGE"
+            ? "image"
+            : null,
+        mediaUrl: latestAnnouncement?.mediaUrl || null,
+        createdAt: timestamp,
+      },
+    };
+  }, [latestAnnouncement, unreadOfficialCount]);
+
+  const allConversations = useMemo<Conversation[]>(() => {
+    const list = [...conversations, officialConversation];
+    return list.sort((a, b) => {
+      const timeA = new Date(
+        a.lastMessage?.createdAt || a.updatedAt
+      ).getTime();
+      const timeB = new Date(
+        b.lastMessage?.createdAt || b.updatedAt
+      ).getTime();
+      return timeB - timeA;
+    });
+  }, [conversations, officialConversation]);
+
+  const filteredConversations = useMemo(() => {
+    return allConversations.filter((c) => {
+      const nameToMatch = c.isOfficial
+        ? `CallsChat Official ${c.lastMessage?.previewText || ""}`
+        : c.isGroup
+        ? c.groupName || ""
+        : c.otherUserName;
+
+      const matchesSearch = nameToMatch
+        .toLowerCase()
+        .includes(searchQuery.toLowerCase());
+      if (!matchesSearch) return false;
+
+      if (chatFilter === "unread") return hasUnread(c);
+      if (chatFilter === "groups") return !c.isOfficial && !!c.isGroup;
+      if (chatFilter === "business") {
+        const contact = c.otherUserId ? getContact(c.otherUserId) : null;
+        const isBiz =
+          c.accountType === "BUSINESS" ||
+          (contact as any)?.accountType === "BUSINESS" ||
+          Boolean(c.workspaceId) ||
+          c.context === "BUSINESS" ||
+          Boolean((c as any).businessHandle);
+        return !c.isOfficial && (
+          (!c.isGroup && isBiz) ||
+          (!!c.isGroup && (c.context === "BUSINESS" || Boolean(c.workspaceId)))
+        );
+      }
+      return true;
+    });
+  }, [allConversations, searchQuery, chatFilter, hasUnread, getContact]);
 
   const getPreviewStatusIcon = (conv: Conversation) => {
     if (!conv.lastMessage || conv.lastMessage.senderId !== currentUserId) return null;
@@ -1328,12 +1438,8 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
           !isRootChatsPage && "hidden md:flex"
         )}
       >
-        {currentMode === "BUSINESS" && viewParam === "channels" ? (
-          <BusinessSidebar />
-        ) : (
-          <>
-            {/* Header Area */}
-            <div className="flex flex-col px-4 pt-5 pb-3 border-b border-[#F0F2F5] dark:border-[#202C33]">
+        {/* Header Area */}
+        <div className="flex flex-col px-4 pt-5 pb-3 border-b border-[#F0F2F5] dark:border-[#202C33]">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <h1 className="text-[20px] font-extrabold tracking-tight text-[#111B21] dark:text-[#E9EDEF]">
@@ -1360,9 +1466,6 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
                   </Link>
 
                   <NotificationDropdown />
-                  {currentMode === "BUSINESS" && (
-                    <BusinessFeaturesMenu />
-                  )}
                 </div>
               </div>
 
@@ -1468,99 +1571,96 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
                       <MessageSquare className="h-6 w-6" />
                     </div>
                     <h3 className="text-[15px] font-bold text-[#111B21] dark:text-[#E9EDEF] mb-1">
-                      {searchQuery ? "No conversations found" : chatFilter === "unread" ? "No unread messages" : chatFilter === "groups" ? "No groups found" : "No conversations yet"}
+                      {searchQuery
+                        ? "No conversations found"
+                        : chatFilter === "unread"
+                        ? "No unread messages"
+                        : chatFilter === "groups"
+                        ? "No groups found"
+                        : chatFilter === "business"
+                        ? "No business chats yet"
+                        : "No conversations yet"}
                     </h3>
-                    <p className="text-[12.5px] font-normal text-[#54656F] dark:text-[#8696A0] max-w-[220px] leading-relaxed mb-5">
+                    <p className="text-[12.5px] font-normal text-[#54656F] dark:text-[#8696A0] max-w-[240px] leading-relaxed mb-5">
                       {searchQuery
                         ? "Try searching for another name or keyword"
+                        : chatFilter === "unread"
+                        ? "You are all caught up! No unread messages."
+                        : chatFilter === "groups"
+                        ? "Create or join a group to start group discussions."
+                        : chatFilter === "business"
+                        ? "Connect with verified businesses or explore official services."
                         : "Connect and start encrypted chatting with your friends or team."}
                     </p>
                     {!searchQuery && (
-                      <button
-                        onClick={() => setIsNewMessageOpen(true)}
-                        className="flex items-center justify-center gap-2 rounded-full bg-[#00A884] hover:bg-[#008069] px-5 py-2 text-[12.5px] font-bold text-white transition-all shadow-xs"
-                      >
-                        <MessageSquarePlus className="h-4 w-4" />
-                        Start a Chat
-                      </button>
+                      chatFilter === "business" ? (
+                        <button
+                          type="button"
+                          onClick={() => setIsExploreOpen(true)}
+                          className="flex items-center justify-center gap-2 rounded-full bg-[#00A884] hover:bg-[#008069] px-5 py-2 text-[12.5px] font-bold text-white transition-all shadow-xs"
+                        >
+                          <Building2 className="h-4 w-4" />
+                          Explore Businesses
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setIsNewMessageOpen(true)}
+                          className="flex items-center justify-center gap-2 rounded-full bg-[#00A884] hover:bg-[#008069] px-5 py-2 text-[12.5px] font-bold text-white transition-all shadow-xs"
+                        >
+                          <MessageSquarePlus className="h-4 w-4" />
+                          Start a Chat
+                        </button>
+                      )
                     )}
                   </div>
                 ) : (
                   <div className="flex flex-col divide-y divide-[#F0F2F5] dark:divide-[#202C33]">
-                    {/* CallsChat Official Announcement Channel Item */}
-                    {(!searchQuery && (chatFilter === "all" || (chatFilter === "unread" && unreadOfficialCount > 0))) && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="relative group border-b border-[#F0F2F5] dark:border-[#202C33]"
-                      >
-                        <Link
-                          href="/chats/official"
-                          prefetch={false}
-                          className={cn(
-                            "flex w-full items-center gap-3.5 px-4 py-3 transition-colors relative",
-                            pathname === "/chats/official" || pathname === `${basePath}/official`
-                              ? "bg-[#F0F2F5] dark:bg-[#202C33] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:rounded-r-full before:bg-[#00A884]"
-                              : "hover:bg-[#F8FAFC] dark:hover:bg-[#182229]/60"
-                          )}
-                        >
-                          {/* Official Channel Avatar */}
-                          <div className="relative shrink-0">
-                            <div className="h-12 w-12 rounded-full overflow-hidden bg-gradient-to-tr from-[#00A884] to-[#128C7E] shadow-sm flex items-center justify-center text-white">
-                              <Megaphone className="h-5 w-5 text-white" />
-                            </div>
-                          </div>
-
-                          {/* Info & Snippet */}
-                          <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-[14.5px] font-bold text-[#111B21] dark:text-[#E9EDEF] truncate tracking-tight">
-                                  CallsChat Official
-                                </span>
-                                <VerifiedBadge type="BUSINESS" size="xs" showTooltip={false} />
-                              </div>
-                              <span className="text-[11px] font-semibold text-[#008069] dark:text-[#00A884] shrink-0">
-                                {latestAnnouncement?.publishedAt
-                                  ? new Date(latestAnnouncement.publishedAt).toLocaleDateString([], { month: "short", day: "numeric" })
-                                  : "Official"}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2">
-                              <p className="text-[13px] text-[#54656F] dark:text-[#8696A0] truncate font-normal">
-                                {latestAnnouncement?.title || "Official platform announcements & updates"}
-                              </p>
-                              {unreadOfficialCount > 0 && (
-                                <span className="shrink-0 flex items-center justify-center rounded-full bg-[#00A884] text-white font-bold text-[11px] px-1.5 min-w-5 h-5 shadow-xs">
-                                  {unreadOfficialCount}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </Link>
-                      </motion.div>
-                    )}
-
                     {filteredConversations.map((conv, index) => {
-                      const isGroup = !!conv.isGroup;
-                      const hasValidPeer = conv.otherUserId && conv.otherUserId !== "null" && conv.otherUserId !== "undefined";
-                      const chatHref = isGroup
+                      const isOfficial = !!conv.isOfficial;
+                      const isGroup = !isOfficial && !!conv.isGroup;
+                      const hasValidPeer = !isOfficial && conv.otherUserId && conv.otherUserId !== "null" && conv.otherUserId !== "undefined";
+                      const chatHref = isOfficial
+                        ? (pathname.startsWith("/business") ? "/business/chats/official" : "/chats/official")
+                        : isGroup
                         ? `${basePath}/${conv.id}?type=group`
                         : hasValidPeer
                         ? `${basePath}/${conv.id}?recipientId=${conv.otherUserId}`
                         : `${basePath}/${conv.id}`;
-                      const isActive = pathname === `${basePath}/${conv.id}`;
+                      const isActive = isOfficial
+                        ? (pathname === "/chats/official" || pathname === `${basePath}/official`)
+                        : pathname === `${basePath}/${conv.id}`;
 
-                      const displayName = isGroup ? (conv.groupName || "Group") : conv.otherUserName;
-                      const rawAvatar = isGroup ? conv.groupAvatar : conv.otherUserAvatar;
+                      const contact = (!isOfficial && conv.otherUserId) ? getContact(conv.otherUserId) : undefined;
+                      const resolved = !isOfficial && !isGroup && conv.otherUserId ? resolveDisplayName(
+                        {
+                          userId: conv.otherUserId,
+                          phone: contact?.phoneNumber,
+                          profileDisplayName: contact?.displayName || conv.otherUserName,
+                        },
+                        contact
+                      ) : null;
+                      const displayName = isOfficial
+                        ? "CallsChat Official"
+                        : isGroup
+                        ? (conv.groupName || "Group")
+                        : (resolved?.title || conv.otherUserName);
+                      const rawAvatar = isOfficial
+                        ? null
+                        : isGroup
+                        ? conv.groupAvatar
+                        : (contact?.avatarUrl || conv.otherUserAvatar);
                       const avatarUrl = rawAvatar ? getOptimizedImageUrl(rawAvatar, 96, 96) : null;
+                      const isVerified = isOfficial || (!isGroup && Boolean(conv.isVerified || contact?.isVerified));
+                      const accountType = isOfficial
+                        ? "BUSINESS"
+                        : conv.accountType || (contact as any)?.accountType || (conv.workspaceId ? "BUSINESS" : "USER");
 
-                      const isOnline = !isGroup && (isUserOnline(conv.otherUserId ?? "") || conv.otherUserOnline);
-                      const isTyping = typingConvIds.has(conv.id);
-                      const isFav = isGroup
+                      const isOnline = !isOfficial && !isGroup && (isUserOnline(conv.otherUserId ?? "") || conv.otherUserOnline);
+                      const isTyping = !isOfficial && typingConvIds.has(conv.id);
+                      const isFav = !isOfficial && (isGroup
                         ? !!conv.isFavourite
-                        : (conv.otherUserId ? favoriteUserIds.has(conv.otherUserId) : false);
+                        : (conv.otherUserId ? favoriteUserIds.has(conv.otherUserId) : false));
 
                       return (
                         <motion.div
@@ -1577,11 +1677,11 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
                             isFavourite={isFav}
                             hasUnread={hasUnread(conv)}
                             onToggleRead={() => handleToggleRead(conv)}
-                            onToggleMute={() => handleToggleMute(conv)}
-                            onToggleFavourite={() => handleToggleFavourite(conv)}
-                            onClearChat={!isGroup ? () => setConversationToClear(conv.id) : undefined}
-                            onLeaveGroup={isGroup ? () => setConversationToLeave(conv.id) : undefined}
-                            onDelete={() => setConversationToDelete(conv.id)}
+                            onToggleMute={!isOfficial ? () => handleToggleMute(conv) : undefined}
+                            onToggleFavourite={!isOfficial ? () => handleToggleFavourite(conv) : undefined}
+                            onClearChat={!isOfficial && !isGroup ? () => setConversationToClear(conv.id) : undefined}
+                            onLeaveGroup={!isOfficial && isGroup ? () => setConversationToLeave(conv.id) : undefined}
+                            onDelete={!isOfficial ? () => setConversationToDelete(conv.id) : undefined}
                           >
                           <Link
                             href={chatHref}
@@ -1593,20 +1693,28 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
                                 : "hover:bg-[#F8FAFC] dark:hover:bg-[#182229]/60"
                             )}
                           >
-                            {/* Avatar with subtle online dot pip or Group Icon */}
+                            {/* Avatar or Official Megaphone Icon */}
                             <div className="relative shrink-0">
-                              <AvatarImage
-                                src={avatarUrl}
-                                alt={displayName}
-                                size={48}
-                                isGroup={isGroup}
-                                className="shadow-xs"
-                              />
-                              {isOnline && (
-                                <span
-                                  aria-hidden="true"
-                                  className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full bg-[#25D366] border-2 border-white dark:border-[#111B21] shadow-xs"
-                                />
+                              {isOfficial ? (
+                                <div className="h-12 w-12 rounded-full overflow-hidden bg-gradient-to-tr from-[#00A884] to-[#128C7E] shadow-xs flex items-center justify-center text-white">
+                                  <Megaphone className="h-5 w-5 text-white" />
+                                </div>
+                              ) : (
+                                <>
+                                  <AvatarImage
+                                    src={avatarUrl}
+                                    alt={displayName}
+                                    size={48}
+                                    isGroup={isGroup}
+                                    className="shadow-xs"
+                                  />
+                                  {isOnline && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full bg-[#25D366] border-2 border-white dark:border-[#111B21] shadow-xs"
+                                    />
+                                  )}
+                                </>
                               )}
                             </div>
 
@@ -1622,9 +1730,9 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
                                   )}>
                                     {displayName}
                                   </h3>
-                                  {!isGroup && conv.isVerified && (
+                                  {(isOfficial || (!isGroup && isVerified)) && (
                                     <VerifiedBadge
-                                      type={conv.accountType === "BUSINESS" || conv.workspaceId ? "BUSINESS" : "USER"}
+                                      type={accountType === "BUSINESS" ? "BUSINESS" : "USER"}
                                       size="xs"
                                       showTooltip={false}
                                     />
@@ -1691,8 +1799,6 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
                 )}
               </div>
             </div>
-          </>
-        )}
       </div>
 
       {/* Main Content Area */}
