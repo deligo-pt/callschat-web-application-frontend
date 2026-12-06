@@ -11,7 +11,7 @@ import { UserProvider, useUser } from "@/context/UserContext";
 import { cn } from "@/lib/utils";
 import { useSocket } from "@/components/providers/SocketProvider";
 import { chatService } from "@/services/chat.service";
-import { Briefcase, CheckCircle2, Contact, Folder, MessageSquare, PhoneCall, UserCircle2, Users } from "lucide-react";
+import { Briefcase, CheckCircle2, Contact, Folder, MessageSquare, PhoneCall, Radio, UserCircle2, Users } from "lucide-react";
 import { VerifiedBadge } from "@/components/ui/VerifiedBadge";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
@@ -151,6 +151,7 @@ function DashboardNavContent({ children }: { children: React.ReactNode }) {
     { name: tNav("group"), href: "/groups", icon: Users },
     { name: tNav("contacts"), href: "/contacts", icon: Contact },
     { name: tNav("media"), href: "/media", icon: Folder },
+    { name: tNav("live"), href: "/live", icon: Radio },
   ];
 
   if (isOnboarding) {
@@ -222,6 +223,9 @@ function DashboardNavContent({ children }: { children: React.ReactNode }) {
                       <span className="absolute -top-1 -right-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#25D366] px-1 text-[10px] font-bold text-white shadow-xs border-2 border-white dark:border-[#111B21] animate-in zoom-in-50 duration-200">
                         {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
                       </span>
+                    )}
+                    {item.href === "/live" && (
+                      <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#111B21] animate-pulse" />
                     )}
                   </div>
                   <span className={cn(
@@ -304,6 +308,9 @@ function DashboardNavContent({ children }: { children: React.ReactNode }) {
                   <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#25D366] px-0.5 text-[9px] font-bold text-white shadow-xs border border-white dark:border-[#111B21]">
                     {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
                   </span>
+                )}
+                {item.href === "/live" && (
+                  <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-rose-500 ring-1 ring-white dark:ring-[#111B21] animate-pulse" />
                 )}
               </div>
               <span className={cn(

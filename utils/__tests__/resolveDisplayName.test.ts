@@ -133,6 +133,24 @@ describe("resolveDisplayName utilities", () => {
       const fnResult = resolveDisplayName({ userId: "user-123" }, fnLookup);
       expect(fnResult.isSaved).toBe(true);
       expect(fnResult.title).toBe("Alex Colleague");
+      expect(fnResult.originalDisplayName).toBe("Alexander Graham");
+    });
+
+    it("treats synthetic conv_ entries without customName as unsaved (~PushName)", () => {
+      const syntheticConvPeer: ContactItem = {
+        id: "conv_abc_peer1",
+        userId: "peer1",
+        customName: null,
+        displayName: "Rakibul Islam",
+        username: "rakibul",
+        avatarUrl: null,
+        isSaved: false,
+      };
+
+      const result = resolveDisplayName({ userId: "peer1" }, syntheticConvPeer);
+      expect(result.isSaved).toBe(false);
+      expect(result.title).toBe("~Rakibul Islam");
+      expect(result.customName).toBeNull();
     });
   });
 });

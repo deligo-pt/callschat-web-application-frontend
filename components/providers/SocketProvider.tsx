@@ -1,22 +1,13 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { io, Socket } from "socket.io-client";
 import { useFCM } from "@/hooks/useFCM";
 import { useGlobalNotifications } from "@/hooks/useGlobalNotifications";
 import { useGlobalKeySync } from "@/hooks/useGlobalKeySync";
+import { SocketContext, useSocket } from "./SocketContext";
 
-interface SocketContextType {
-  socket: Socket | null;
-  isConnected: boolean;
-}
-
-const SocketContext = createContext<SocketContextType>({
-  socket: null,
-  isConnected: false,
-});
-
-export const useSocket = () => useContext(SocketContext);
+export { useSocket };
 
 export const SocketProvider = ({ children }: { children: React.ReactNode }) => {
   const [socket, setSocket] = useState<Socket | null>(null);

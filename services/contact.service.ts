@@ -8,13 +8,47 @@ import type {
 } from '@/types/contact.types';
 
 export const ContactService = {
-  fetchContacts: async () => {
-    const response = await apiClient.get('/contacts');
+  fetchContacts: async (params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    favourite?: 'true' | 'false';
+  }) => {
+    const response = await apiClient.get('/contacts', {
+      params: { limit: 500, ...params },
+    });
     return response.data;
   },
-  
-  addContact: async (phoneNumber: string, customName: string) => {
-    const response = await apiClient.post('/contacts', { phoneNumber, customName });
+
+  addContact: async (phoneNumber: string, customName?: string | null) => {
+    const response = await apiClient.post('/contacts', {
+      phoneNumber,
+      ...(customName !== undefined ? { customName } : {}),
+    });
+    return response.data;
+  },
+
+  updateContact: async (
+    contactId: string,
+    payload: { customName?: string | null; isFavourite?: boolean },
+  ) => {
+    const response = await apiClient.patch(`/contacts/${contactId}`, payload);
+    return response.data;
+  },
+
+  /**
+   * Sets, updates, or clears (when `customName` is `null` or `""`) the viewer's
+   * private nickname for any target user by their `userId` (no phone number needed).
+   */
+  upsertNicknameByUser: async (
+    targetUserId: string,
+    customName: string | null,
+    isFavourite?: boolean,
+  ) => {
+    const response = await apiClient.put(`/contacts/user/${targetUserId}/nickname`, {
+      customName,
+      ...(isFavourite !== undefined ? { isFavourite } : {}),
+    });
     return response.data;
   },
 

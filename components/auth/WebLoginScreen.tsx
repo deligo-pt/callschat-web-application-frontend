@@ -5,6 +5,7 @@ import { Locale, routing } from "@/i18n/routing";
 import { cn } from "@/lib/utils";
 import {
   ArrowUpRight,
+  Briefcase,
   Check,
   ChevronRight,
   Globe,
@@ -18,6 +19,7 @@ import {
   Phone,
   RefreshCw,
   Sun,
+  User,
   X,
 } from "lucide-react";
 import Image from "next/image";
@@ -25,8 +27,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import * as React from "react";
-import QRCode from "react-qr-code";
-import { motion } from "framer-motion";
+import { BrandedQrCode } from "./BrandedQrCode";
 import Modal from "../shared/Modal";
 import {
   DropdownMenu,
@@ -501,9 +502,22 @@ export default function WebLoginScreen() {
             
             {/* Header: Title */}
             <div>
-              <h2 className="text-[26px] sm:text-[28px] font-bold tracking-tight text-[#111B21] dark:text-[#E9EDEF] mb-4">
+              <h2 className="text-[26px] sm:text-[28px] font-bold tracking-tight text-[#111B21] dark:text-[#E9EDEF] mb-2">
                 Scan to log in
               </h2>
+
+              {/* Supported mobile apps indicator */}
+              <div className="flex flex-wrap items-center gap-1.5 mb-4 text-[12px] text-[#54656F] dark:text-[#8696A0]">
+                <span>Works with</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-[#037CFD] dark:text-[#53BDEB] font-semibold border border-blue-100 dark:border-blue-900/60">
+                  <User className="w-3 h-3" aria-hidden="true" />
+                  Personal
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-[#00A884] font-semibold border border-emerald-100 dark:border-emerald-900/60">
+                  <Briefcase className="w-3 h-3" aria-hidden="true" />
+                  Business
+                </span>
+              </div>
 
               {/* 3 Step Stepper with connecting timeline track (WhatsApp Web Design) */}
               <div className="flex flex-col gap-0 my-3">
@@ -516,7 +530,7 @@ export default function WebLoginScreen() {
                     <div className="w-[1.5px] h-7 bg-[#E2E8F0] dark:bg-[#2A3942] my-1" />
                   </div>
                   <p className="text-[14px] text-[#3B4A54] dark:text-[#8696A0] pt-0.5 leading-snug">
-                    Open CallsChat on your phone
+                    Open <strong className="font-semibold text-[#111B21] dark:text-[#E9EDEF]">CallsChat</strong> or <strong className="font-semibold text-[#111B21] dark:text-[#E9EDEF]">CallsChat Business</strong> on your phone
                   </p>
                 </div>
 
@@ -559,104 +573,80 @@ export default function WebLoginScreen() {
               </div>
             </div>
 
-            {/* ── ENHANCED QR SCANNER CONTAINER (WhatsApp Web Refined Viewfinder) ── */}
+            {/* ── ENHANCED QR SCANNER CONTAINER (Single-Surface Viewfinder) ── */}
             <div className="w-full flex flex-col items-center justify-center py-1">
               
-              {/* Outer Glow Halo & Bezel Housing */}
-              <div className="relative group p-3 sm:p-3.5 rounded-[28px] bg-gradient-to-b from-slate-100/80 via-white to-slate-50 dark:from-[#182229] dark:via-[#111B21] dark:to-[#0C1317] border border-slate-200/90 dark:border-[#2A3942] shadow-[0_8px_30px_rgba(0,0,0,0.06)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.5)] transition-all duration-300">
+              {/* Single Crisp Elevated Pure-White QR Card (Zero nested gray bezel; ≥4-module quiet zone) */}
+              <div className="relative group w-[272px] sm:w-[288px] aspect-square bg-white rounded-[22px] p-5 sm:p-6 border border-slate-200/70 dark:border-transparent shadow-[0_8px_28px_rgba(15,23,42,0.07)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.45)] flex items-center justify-center overflow-hidden transition-all duration-300">
                 
-                {/* Inner High-Contrast QR Canvas */}
-                <div className="relative w-[240px] sm:w-[256px] aspect-square bg-white rounded-2xl p-4 shadow-inner flex items-center justify-center overflow-hidden">
-                  
-                  {/* 4 Precision Optical Corner Reticles (Viewfinder brackets) */}
-                  <div className="pointer-events-none absolute inset-2.5 z-10">
-                    <span className="absolute top-0 left-0 w-4 h-4 border-t-2.5 border-l-2.5 rounded-tl-md border-[#037CFD] dark:border-[#00A884] transition-colors" />
-                    <span className="absolute top-0 right-0 w-4 h-4 border-t-2.5 border-r-2.5 rounded-tr-md border-[#037CFD] dark:border-[#00A884] transition-colors" />
-                    <span className="absolute bottom-0 left-0 w-4 h-4 border-b-2.5 border-l-2.5 rounded-bl-md border-[#037CFD] dark:border-[#00A884] transition-colors" />
-                    <span className="absolute bottom-0 right-0 w-4 h-4 border-b-2.5 border-r-2.5 rounded-br-md border-[#037CFD] dark:border-[#00A884] transition-colors" />
-                  </div>
-
-                  {/* Ambient Laser Scan Beam */}
-                  {isQrReady && qrValue && (
-                    <motion.div
-                      initial={{ top: "0%" }}
-                      animate={{ top: ["4%", "88%", "4%"] }}
-                      transition={{ repeat: Infinity, duration: 3.2, ease: "easeInOut" }}
-                      className="pointer-events-none absolute inset-x-2.5 z-10 h-7 opacity-70"
-                    >
-                      <div className="w-full h-full bg-gradient-to-b from-transparent via-[#037CFD]/25 dark:via-[#00A884]/30 to-transparent flex items-center">
-                        <div className="w-full h-[1.5px] bg-[#037CFD] dark:bg-[#00A884] shadow-[0_0_8px_#037CFD] dark:shadow-[0_0_8px_#00A884]" />
-                      </div>
-                    </motion.div>
-                  )}
-
-                  {/* Live QR Matrix */}
-                  {isQrReady && qrValue && (
-                    <div className="relative w-full h-full flex items-center justify-center animate-in fade-in zoom-in-95 duration-300">
-                      <QRCode
-                        value={qrValue}
-                        size={224}
-                        fgColor="#111B21"
-                        level="Q"
-                        className="w-full h-full object-contain"
-                      />
-                      {/* Centered Floating Logo Shield */}
-                      <div className="absolute w-12 h-12 rounded-2xl bg-white shadow-lg p-1.5 flex items-center justify-center border border-slate-100 ring-2 ring-blue-500/15 dark:ring-emerald-500/25">
-                        <Image
-                          src="/call_chats_logo.png"
-                          alt="CallsChat"
-                          width={32}
-                          height={32}
-                          className="object-contain"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Loading overlay */}
-                  {isLoading && (
-                    <div className="flex flex-col items-center justify-center gap-2.5 text-center p-4">
-                      <div className="w-9 h-9 rounded-full border-3 border-slate-200 border-t-[#037CFD] dark:border-t-[#00A884] animate-spin" />
-                      <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                        {status === "connecting" ? "Connecting to server…" : "Generating QR code…"}
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Success overlay with celebration animation */}
-                  {isSuccess && (
-                    <div className="flex flex-col items-center justify-center gap-2 text-center animate-in fade-in zoom-in-95 duration-300">
-                      <div className="w-12 h-12 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md animate-bounce">
-                        <Check className="w-7 h-7 stroke-[3]" />
-                      </div>
-                      <span className="text-sm font-bold text-emerald-600">Logged in!</span>
-                      <span className="text-xs text-slate-500 font-medium">Redirecting to chats…</span>
-                    </div>
-                  )}
-
-                  {/* Expired / Error overlay with soothing frosted glass backdrop */}
-                  {(isExpired || isError) && (
-                    <div className="absolute inset-0 bg-white/90 dark:bg-[#111B21]/95 backdrop-blur-xs flex flex-col items-center justify-center p-4 text-center gap-3 animate-in fade-in duration-200 z-20">
-                      <div className="w-11 h-11 rounded-full bg-slate-100 dark:bg-[#202C33] text-slate-700 dark:text-[#E9EDEF] flex items-center justify-center shadow-xs border border-transparent dark:border-[#2A3942]">
-                        <RefreshCw size={22} className="text-slate-600 dark:text-[#8696A0]" />
-                      </div>
-                      <p className="text-xs font-semibold text-slate-800 dark:text-[#E9EDEF]">
-                        {isError ? errorMessage || "Connection failed" : "QR code expired"}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={refreshQrCode}
-                        className="px-4 py-2 rounded-xl bg-[#037CFD] dark:bg-[#00A884] hover:bg-blue-600 dark:hover:bg-[#008069] text-white text-xs font-bold shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
-                      >
-                        Click to reload QR
-                      </button>
-                    </div>
-                  )}
+                {/* 4 Precision Optical Corner Reticles (Concentric radius: 22px - 6px = 16px) */}
+                <div className="pointer-events-none absolute inset-[6px] z-10" aria-hidden="true">
+                  <span className="absolute top-0 left-0 w-5 h-5 border-t-[2.5px] border-l-[2.5px] rounded-tl-[16px] border-[#037CFD]/80 transition-colors" />
+                  <span className="absolute top-0 right-0 w-5 h-5 border-t-[2.5px] border-r-[2.5px] rounded-tr-[16px] border-[#037CFD]/80 transition-colors" />
+                  <span className="absolute bottom-0 left-0 w-5 h-5 border-b-[2.5px] border-l-[2.5px] rounded-bl-[16px] border-[#037CFD]/80 transition-colors" />
+                  <span className="absolute bottom-0 right-0 w-5 h-5 border-b-[2.5px] border-r-[2.5px] rounded-br-[16px] border-[#037CFD]/80 transition-colors" />
                 </div>
+
+                {/* Live Branded QR Matrix */}
+                {isQrReady && qrValue && (
+                  <div className="relative w-full h-full flex items-center justify-center animate-in fade-in zoom-in-95 duration-300">
+                    <BrandedQrCode
+                      value={qrValue}
+                      size={240}
+                      level="Q"
+                      fgColor="#0F172A"
+                      bgColor="#FFFFFF"
+                      eyeInnerColor="#037CFD"
+                      showLogo
+                      logoAlt="CallsChat"
+                      className="w-full h-full"
+                    />
+                  </div>
+                )}
+
+                {/* Loading overlay */}
+                {isLoading && (
+                  <div className="flex flex-col items-center justify-center gap-2.5 text-center p-4">
+                    <div className="w-9 h-9 rounded-full border-3 border-slate-200 border-t-[#037CFD] dark:border-t-[#00A884] animate-spin" />
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                      {status === "connecting" ? "Connecting to server…" : "Generating QR code…"}
+                    </span>
+                  </div>
+                )}
+
+                {/* Success overlay with celebration animation */}
+                {isSuccess && (
+                  <div className="flex flex-col items-center justify-center gap-2 text-center animate-in fade-in zoom-in-95 duration-300">
+                    <div className="w-12 h-12 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md animate-bounce">
+                      <Check className="w-7 h-7 stroke-[3]" />
+                    </div>
+                    <span className="text-sm font-bold text-emerald-600">Logged in!</span>
+                    <span className="text-xs text-slate-500 font-medium">Redirecting to chats…</span>
+                  </div>
+                )}
+
+                {/* Expired / Error overlay with soothing frosted glass backdrop */}
+                {(isExpired || isError) && (
+                  <div className="absolute inset-0 bg-white/90 dark:bg-[#111B21]/95 backdrop-blur-xs flex flex-col items-center justify-center p-4 text-center gap-3 animate-in fade-in duration-200 z-20">
+                    <div className="w-11 h-11 rounded-full bg-slate-100 dark:bg-[#202C33] text-slate-700 dark:text-[#E9EDEF] flex items-center justify-center shadow-xs border border-transparent dark:border-[#2A3942]">
+                      <RefreshCw size={22} className="text-slate-600 dark:text-[#8696A0]" />
+                    </div>
+                    <p className="text-xs font-semibold text-slate-800 dark:text-[#E9EDEF]">
+                      {isError ? errorMessage || "Connection failed" : "QR code expired"}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={refreshQrCode}
+                      className="px-4 py-2 rounded-xl bg-[#037CFD] dark:bg-[#00A884] hover:bg-blue-600 dark:hover:bg-[#008069] text-white text-xs font-bold shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
+                    >
+                      Click to reload QR
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* ── CIRCULAR PROGRESS TTL TIMER & STATUS BAR ── */}
-              <div className="w-full max-w-[276px] mt-3.5 flex items-center justify-between text-xs px-1 text-[#54656F] dark:text-[#8696A0]">
+              <div className="w-full max-w-[288px] mt-3.5 flex items-center justify-between text-xs px-1 text-[#54656F] dark:text-[#8696A0]">
                 {/* SVG Circular Progress & Time */}
                 <div className="flex items-center gap-2">
                   <div className="relative w-4.5 h-4.5 flex items-center justify-center">
@@ -674,13 +664,13 @@ export default function WebLoginScreen() {
                         fill="none"
                         className={cn(
                           "transition-all duration-1000",
-                          countdown > 15 ? "text-[#00A884]" : countdown > 5 ? "text-amber-500" : "text-rose-500"
+                          countdown > 15 ? "text-[#037CFD] dark:text-[#00A884]" : countdown > 5 ? "text-amber-500" : "text-rose-500"
                         )}
                       />
                     </svg>
                   </div>
                   <span className="font-medium text-[#111B21] dark:text-[#E9EDEF]">
-                    Expires in <strong>{formatTime(countdown)}</strong>
+                    Expires in <strong className="tabular-nums">{formatTime(countdown)}</strong>
                   </span>
                 </div>
 

@@ -13,13 +13,16 @@ const protectedRoutes = [
   "/profile",
   "/business",
   "/home",
+  "/live",
 ];
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Public group invite links must remain accessible without requiring prior login
-  const isPublicInvite = pathname.startsWith("/groups/invite");
+  // Public group invite links and public live room share/redirect links must remain accessible without login
+  const isPublicInvite =
+    pathname.startsWith("/groups/invite") ||
+    pathname.startsWith("/live/");
 
   // Check if the requested route is one of the protected routes
   const isProtectedRoute =
