@@ -197,7 +197,7 @@ function DashboardNavContent({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        <div className="flex flex-1 flex-col items-center gap-2.5 w-full mt-2 overflow-y-auto scrollbar-hide px-2">
+        <div className="flex flex-1 flex-col items-center gap-2.5 w-full mt-2 overflow-y-auto sidebar-scrollbar px-2">
           {navItems.map((item) => {
             const isActive = pathname.startsWith(item.href);
             const Icon = item.icon;
