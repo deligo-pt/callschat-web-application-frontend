@@ -102,7 +102,8 @@ export function NotificationItem({ notification, onMarkAsRead, onCloseDropdown, 
     contact
   );
   const issuerName = resolvedIssuer.title;
-  const avatarUrl = getOptimizedImageUrl(contact?.avatarUrl || notification.issuer?.profile?.avatarUrl, 48, 48);
+  const rawAvatarKey = contact?.avatarUrl || notification.issuer?.profile?.avatarUrl;
+  const avatarUrl = rawAvatarKey ? getOptimizedImageUrl(rawAvatarKey, 48, 48) : null;
 
   let Icon = Info;
   let iconClass = "text-gray-500";
@@ -198,9 +199,9 @@ export function NotificationItem({ notification, onMarkAsRead, onCloseDropdown, 
       )}
     >
       <div className="shrink-0 relative">
-        {avatarUrl && avatarUrl !== '/default-avatar.png' ? (
+        {avatarUrl ? (
           <img
-            src={getOptimizedImageUrl(avatarUrl)}
+            src={avatarUrl}
             alt={issuerName}
             className="h-12 w-12 rounded-full object-cover border border-[#E2E8F0] dark:border-[#222D34]"
           />

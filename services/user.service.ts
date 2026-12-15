@@ -1,5 +1,18 @@
 import apiClient from './api.client';
 
+export interface DefaultAvatarPreset {
+  id: string;
+  label: string;
+  key: string;
+  url: string;
+  isPrimary: boolean;
+}
+
+export interface GetDefaultAvatarsResponse {
+  success: boolean;
+  data: DefaultAvatarPreset[];
+}
+
 export interface UpdateEmailPayload {
   email: string | null;
 }
@@ -62,6 +75,16 @@ export const UserService = {
 
   updateProfile: async (formData: FormData) => {
     const response = await apiClient.patch('/user/profile', formData);
+    return response.data;
+  },
+
+  getDefaultAvatars: async (): Promise<GetDefaultAvatarsResponse> => {
+    const response = await apiClient.get<GetDefaultAvatarsResponse>('/user/avatars/defaults');
+    return response.data;
+  },
+
+  selectDefaultAvatar: async (avatarId: string) => {
+    const response = await apiClient.patch('/user/profile/avatar/default', { avatarId });
     return response.data;
   },
 

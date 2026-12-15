@@ -3,12 +3,15 @@
 import React from "react";
 import { useProfile } from "@/context/ProfileContext";
 import { useUser } from "@/context/UserContext";
+import { AvatarPickerModal } from "@/components/profile/AvatarPickerModal";
+import { DefaultAvatarPreset } from "@/services/user.service";
 import { Camera, Loader2, Edit2, UserCircle2, ArrowLeft, ShieldCheck, Pencil, ChevronDown, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 export default function ProfileEditPage() {
   const router = useRouter();
   const { isCurrentVerified } = useUser();
+  const [isAvatarPickerOpen, setIsAvatarPickerOpen] = React.useState(false);
   const {
     userData,
     formData,
@@ -16,12 +19,26 @@ export default function ProfileEditPage() {
     avatarPreview,
     fileInputRef,
     handleImageSelect,
+    handleSelectDefaultAvatar,
     handleSaveProfile,
     isPending,
+    isSelectingPreset,
     isLoading,
     activeMode,
     businessProfile,
   } = useProfile();
+
+  const handlePresetSelect = async (preset: DefaultAvatarPreset) => {
+    const ok = await handleSelectDefaultAvatar(preset);
+    if (ok) {
+      setIsAvatarPickerOpen(false);
+    }
+  };
+
+  const handleGalleryClick = () => {
+    setIsAvatarPickerOpen(false);
+    fileInputRef.current?.click();
+  };
 
   if (activeMode === "BUSINESS") {
     return (
@@ -43,7 +60,7 @@ export default function ProfileEditPage() {
             {/* Avatar Section */}
             <div className="flex flex-col items-center mb-8">
               <div
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => setIsAvatarPickerOpen(true)}
                 className="relative flex h-20 w-20 md:h-24 md:w-24 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-slate-100 dark:bg-[#202C33] border-2 border-white dark:border-[#2A3942] shadow-md transition-transform hover:scale-105"
               >
                 {avatarPreview ? (
@@ -53,7 +70,8 @@ export default function ProfileEditPage() {
                 )}
               </div>
               <button
-                onClick={() => fileInputRef.current?.click()}
+                type="button"
+                onClick={() => setIsAvatarPickerOpen(true)}
                 className="mt-2.5 flex items-center gap-1.5 text-[13px] md:text-[14px] font-bold text-[#2563EB] dark:text-[#00A884] hover:underline cursor-pointer"
               >
                 <Camera className="h-4 w-4" />
@@ -194,6 +212,15 @@ export default function ProfileEditPage() {
             </div>
           </div>
         </div>
+
+        <AvatarPickerModal
+          isOpen={isAvatarPickerOpen}
+          onClose={() => setIsAvatarPickerOpen(false)}
+          currentAvatarKey={userData?.profile?.avatarUrl}
+          onSelectPreset={handlePresetSelect}
+          onGalleryClick={handleGalleryClick}
+          isSaving={isSelectingPreset}
+        />
       </div>
     );
   }
@@ -204,7 +231,7 @@ export default function ProfileEditPage() {
         {/* Avatar Edit */}
         <div className="flex flex-col items-center mb-10">
           <div
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => setIsAvatarPickerOpen(true)}
             className="relative flex h-[100px] w-[100px] cursor-pointer items-center justify-center overflow-hidden rounded-full bg-[#EEF2FF] dark:bg-[#202C33] border border-[#E0E7FF] dark:border-[#2A3942] transition-transform hover:scale-105"
           >
             {avatarPreview ? (
@@ -214,7 +241,8 @@ export default function ProfileEditPage() {
             )}
           </div>
           <button
-            onClick={() => fileInputRef.current?.click()}
+            type="button"
+            onClick={() => setIsAvatarPickerOpen(true)}
             className="mt-3 flex items-center gap-1.5 text-[12px] font-bold text-[#2563EB] dark:text-[#00A884] hover:underline cursor-pointer"
           >
             <Camera className="h-3.5 w-3.5" />
@@ -309,6 +337,15 @@ export default function ProfileEditPage() {
           </div>
         </div>
       </div>
+
+      <AvatarPickerModal
+        isOpen={isAvatarPickerOpen}
+        onClose={() => setIsAvatarPickerOpen(false)}
+        currentAvatarKey={userData?.profile?.avatarUrl}
+        onSelectPreset={handlePresetSelect}
+        onGalleryClick={handleGalleryClick}
+        isSaving={isSelectingPreset}
+      />
     </div>
   );
 }
