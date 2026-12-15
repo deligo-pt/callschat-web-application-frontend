@@ -1,14 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { ChevronLeft, User, Camera, Info, X, Image as ImageIcon, Sparkles, Globe, ShieldCheck, ArrowRight, Upload } from "lucide-react";
+import { Camera, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import apiClient from "@/services/api.client";
-import Link from "next/link";
-import Image from "next/image";
+import { DefaultAvatarPreset } from "@/services/user.service";
+import { AvatarPickerModal } from "@/components/profile/AvatarPickerModal";
+import { compressImage, getDefaultAvatarFallbackUrl, getOptimizedImageUrl } from "@/utils/image";
 
 export default function SetupProfileScreen() {
   const router = useRouter();
@@ -17,27 +17,46 @@ export default function SetupProfileScreen() {
   const [gender, setGender] = React.useState<"MALE" | "FEMALE" | "OTHER" | "PREFER_NOT_TO_SAY" | "">("");
   const [isPhotoPickerOpen, setIsPhotoPickerOpen] = React.useState(false);
   const [photoPreview, setPhotoPreview] = React.useState<string | null>(null);
+  const [customAvatarFile, setCustomAvatarFile] = React.useState<File | null>(null);
+  const [selectedPreset, setSelectedPreset] = React.useState<DefaultAvatarPreset | null>(null);
   
   const [isPending, startTransition] = React.useTransition();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const displayAvatarSrc = React.useMemo(() => {
     if (photoPreview) return photoPreview;
-    if (gender === "MALE") return "/default-avatar-male.png";
-    if (gender === "FEMALE") return "/default-avatar-female.png";
-    return "/default-avatar.png";
-  }, [photoPreview, gender]);
+    if (selectedPreset) return getOptimizedImageUrl(selectedPreset.url);
+    return getDefaultAvatarFallbackUrl();
+  }, [photoPreview, selectedPreset]);
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const url = URL.createObjectURL(file);
-      setPhotoPreview(url);
-      setIsPhotoPickerOpen(false);
+      try {
+        const compressed = await compressImage(file, 800, 0.7);
+        const url = URL.createObjectURL(compressed);
+        setCustomAvatarFile(compressed);
+        setSelectedPreset(null);
+        setPhotoPreview(url);
+        setIsPhotoPickerOpen(false);
+      } catch {
+        toast.error("Failed to process image");
+      }
     }
   };
 
+  const handleSelectPreset = (preset: DefaultAvatarPreset) => {
+    setSelectedPreset(preset);
+    setCustomAvatarFile(null);
+    setPhotoPreview(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+    setIsPhotoPickerOpen(false);
+  };
+
   const handleCameraClick = () => {
+    setIsPhotoPickerOpen(false);
     if (fileInputRef.current) {
       fileInputRef.current.setAttribute("capture", "environment");
       fileInputRef.current.click();
@@ -45,6 +64,7 @@ export default function SetupProfileScreen() {
   };
 
   const handleGalleryClick = () => {
+    setIsPhotoPickerOpen(false);
     if (fileInputRef.current) {
       fileInputRef.current.removeAttribute("capture");
       fileInputRef.current.click();
@@ -66,16 +86,10 @@ export default function SetupProfileScreen() {
           formData.append("gender", gender);
         }
 
-        if (fileInputRef.current?.files?.[0]) {
-          const mediaForm = new FormData();
-          mediaForm.append("file", fileInputRef.current.files[0]);
-          const uploadRes = await apiClient.post("/media/upload", mediaForm);
-          if (uploadRes.data?.success && uploadRes.data?.data?.key) {
-            formData.append("profileImage", uploadRes.data.data.key);
-          } else {
-            toast.error("Failed to upload profile image");
-            return;
-          }
+        if (customAvatarFile) {
+          formData.append("avatar", customAvatarFile);
+        } else if (selectedPreset) {
+          formData.append("defaultAvatarId", selectedPreset.id);
         }
 
         const res = await apiClient.patch("/user/profile/setup", formData, {
@@ -285,67 +299,16 @@ export default function SetupProfileScreen() {
         </div>
       </div>
 
-      {/* Photo Picker Modal / Dialog */}
-      <AnimatePresence>
-        {isPhotoPickerOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            {/* Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsPhotoPickerOpen(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            />
-
-            {/* Modal Dialog */}
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="relative z-10 w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl border border-slate-100"
-            >
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
-                <h3 className="text-lg font-bold text-slate-800">Select Profile Picture</h3>
-                <button 
-                  onClick={() => setIsPhotoPickerOpen(false)}
-                  className="rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-
-              <div className="space-y-3">
-                <button 
-                  onClick={handleCameraClick}
-                  className="flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 transition-colors hover:border-blue-500/40 hover:bg-blue-50/50"
-                >
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-500/10 text-[#2563EB]">
-                    <Camera className="h-5 w-5" />
-                  </div>
-                  <div className="text-left">
-                    <span className="block font-bold text-sm text-slate-800">Take Photo</span>
-                    <span className="block text-xs text-slate-500">Use device camera</span>
-                  </div>
-                </button>
-                
-                <button 
-                  onClick={handleGalleryClick}
-                  className="flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 transition-colors hover:border-blue-500/40 hover:bg-blue-50/50"
-                >
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600">
-                    <ImageIcon className="h-5 w-5" />
-                  </div>
-                  <div className="text-left">
-                    <span className="block font-bold text-sm text-slate-800">Choose from File / Gallery</span>
-                    <span className="block text-xs text-slate-500">Upload existing image</span>
-                  </div>
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      {/* Preset & Custom Photo Picker Modal */}
+      <AvatarPickerModal
+        isOpen={isPhotoPickerOpen}
+        onClose={() => setIsPhotoPickerOpen(false)}
+        selectedPresetId={selectedPreset?.id ?? (customAvatarFile ? null : "default-03")}
+        onSelectPreset={handleSelectPreset}
+        onCameraClick={handleCameraClick}
+        onGalleryClick={handleGalleryClick}
+        title="Select Profile Avatar"
+      />
     </div>
   );
 }
