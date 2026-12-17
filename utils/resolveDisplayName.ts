@@ -4,6 +4,7 @@ export interface ResolveNameInput {
   userId?: string | null;
   phone?: string | null;
   profileDisplayName?: string | null;
+  customName?: string | null;
   username?: string | null;
   fallback?: string;
 }
@@ -35,6 +36,10 @@ export interface ResolvedNameResult {
    * The custom nickname if saved
    */
   customName: string | null;
+  /**
+   * Target user's real profile display name (useful alongside customName in profile modals)
+   */
+  originalDisplayName?: string | null;
 }
 
 /**
@@ -77,7 +82,14 @@ export function resolveDisplayName(
     | ContactItem
     | null
 ): ResolvedNameResult {
-  const { userId, phone, profileDisplayName, username, fallback = "Unknown" } = input;
+  const {
+    userId,
+    phone,
+    profileDisplayName,
+    customName: directCustomName,
+    username,
+    fallback = "Unknown",
+  } = input;
 
   let matchedContact: ContactItem | undefined;
 
@@ -91,28 +103,39 @@ export function resolveDisplayName(
     }
   }
 
-  // 1. Saved Contact Priority
-  if (matchedContact) {
-    if (matchedContact.customName && matchedContact.customName.trim()) {
-      const savedName = matchedContact.customName.trim();
-      return {
-        title: savedName,
-        subtitle: null,
-        formattedName: savedName,
-        isSaved: true,
-        customName: savedName,
-      };
-    }
+  const effectiveOriginalName =
+    matchedContact?.displayName?.trim() || profileDisplayName?.trim() || null;
 
-    // Saved in contacts, using profile display name
-    const savedDisplayName = matchedContact.displayName?.trim() || profileDisplayName?.trim();
-    if (savedDisplayName) {
+  // 1a. Explicit Private Custom Nickname (Highest Priority)
+  const effectiveCustomName =
+    matchedContact?.customName?.trim() || directCustomName?.trim() || null;
+  if (effectiveCustomName) {
+    return {
+      title: effectiveCustomName,
+      subtitle: null,
+      formattedName: effectiveCustomName,
+      isSaved: true,
+      customName: effectiveCustomName,
+      originalDisplayName: effectiveOriginalName,
+    };
+  }
+
+  // 1b. Saved Contact without Custom Nickname (only when truly saved, NOT synthetic conv_ peers)
+  const isActuallySaved = matchedContact
+    ? matchedContact.isSaved !== undefined
+      ? matchedContact.isSaved
+      : !matchedContact.id?.startsWith("conv_")
+    : false;
+
+  if (matchedContact && isActuallySaved) {
+    if (effectiveOriginalName) {
       return {
-        title: savedDisplayName,
+        title: effectiveOriginalName,
         subtitle: null,
-        formattedName: savedDisplayName,
+        formattedName: effectiveOriginalName,
         isSaved: true,
         customName: null,
+        originalDisplayName: effectiveOriginalName,
       };
     }
 
@@ -124,6 +147,7 @@ export function resolveDisplayName(
         formattedName: savedPhone,
         isSaved: true,
         customName: null,
+        originalDisplayName: null,
       };
     }
 
@@ -134,12 +158,13 @@ export function resolveDisplayName(
       formattedName: savedUsername,
       isSaved: true,
       customName: null,
+      originalDisplayName: null,
     };
   }
 
-  const rawPushName = profileDisplayName;
+  const rawPushName = effectiveOriginalName;
   const pushName = formatPushName(rawPushName);
-  const formattedPhone = formatPhoneNumber(phone);
+  const formattedPhone = formatPhoneNumber(phone || matchedContact?.phoneNumber);
 
   // 2. Unsaved with Phone Number
   if (formattedPhone) {
@@ -149,10 +174,11 @@ export function resolveDisplayName(
       formattedName: pushName ? `${formattedPhone} (${pushName})` : formattedPhone,
       isSaved: false,
       customName: null,
+      originalDisplayName: effectiveOriginalName,
     };
   }
 
-  // 3. Unsaved without Phone (e.g. in groups)
+  // 3. Unsaved without Phone (e.g. in groups or privacy-hidden phone)
   if (pushName) {
     return {
       title: pushName,
@@ -160,17 +186,20 @@ export function resolveDisplayName(
       formattedName: pushName,
       isSaved: false,
       customName: null,
+      originalDisplayName: effectiveOriginalName,
     };
   }
 
   // 4. Username / Fallback
-  const finalFallback = username ? `@${username}` : fallback;
+  const effectiveUsername = username || matchedContact?.username;
+  const finalFallback = effectiveUsername ? `@${effectiveUsername}` : fallback;
   return {
     title: finalFallback,
     subtitle: null,
     formattedName: finalFallback,
     isSaved: false,
     customName: null,
+    originalDisplayName: null,
   };
 }
 

@@ -1,12 +1,42 @@
 // utils/image.ts
 
+export function getBackendBaseUrl(): string {
+  const raw =
+    process.env.NEXT_PUBLIC_BASE_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    'http://localhost:8000/api/v1';
+  return raw.replace(/\/+$/, '');
+}
+
+export function getDefaultAvatarFallbackUrl(): string {
+  return `${getBackendBaseUrl()}/media/default-avatar`;
+}
+
+function resolveRelativeApiPath(key: string): string | null {
+  if (key.startsWith('/api/v1/')) {
+    return `${getBackendBaseUrl()}${key.slice('/api/v1'.length)}`;
+  }
+  if (key.startsWith('/media/')) {
+    return `${getBackendBaseUrl()}${key}`;
+  }
+  return null;
+}
+
 export function getOptimizedImageUrl(key?: string | null, width = 0, height = 0): string {
-  // If no key is provided, return a default avatar
-  if (!key) return '/default-avatar.png';
+  // If no key is provided, return the backend's primary default avatar endpoint
+  if (!key || !key.trim()) return getDefaultAvatarFallbackUrl();
+
+  const trimmedKey = key.trim();
 
   // Optimistic upload previews and base64 strings
-  if (key.startsWith('blob:') || key.startsWith('data:')) {
-    return key;
+  if (trimmedKey.startsWith('blob:') || trimmedKey.startsWith('data:')) {
+    return trimmedKey;
+  }
+
+  // Relative backend API paths (e.g. /api/v1/media/default-avatars/default-03)
+  const resolvedApiUrl = resolveRelativeApiPath(trimmedKey);
+  if (resolvedApiUrl) {
+    return resolvedApiUrl;
   }
 
   const rustFsUrl = process.env.NEXT_PUBLIC_RUSTFS_URL || 'http://localhost:9100';
@@ -14,17 +44,17 @@ export function getOptimizedImageUrl(key?: string | null, width = 0, height = 0)
   const imgproxyUrl = process.env.NEXT_PUBLIC_IMGPROXY_URL;
   const useImgproxy = process.env.NEXT_PUBLIC_USE_IMGPROXY === 'true';
 
-  let rawKey = key;
+  let rawKey = trimmedKey;
 
   // Intercept RustFs full URLs and extract the key
-  if (key.startsWith(rustFsUrl)) {
+  if (trimmedKey.startsWith(rustFsUrl)) {
     const prefix = `${rustFsUrl}/${bucket}/`;
-    if (key.startsWith(prefix)) {
-      rawKey = key.slice(prefix.length);
+    if (trimmedKey.startsWith(prefix)) {
+      rawKey = trimmedKey.slice(prefix.length);
     }
-  } else if (key.startsWith('http://') || key.startsWith('https://')) {
+  } else if (trimmedKey.startsWith('http://') || trimmedKey.startsWith('https://')) {
     // Already an absolute HTTP/HTTPS URL (e.g. Google OAuth photo or UI avatars)
-    return key;
+    return trimmedKey;
   }
 
   // Strip leading slash if any
@@ -44,35 +74,39 @@ export function getOptimizedImageUrl(key?: string | null, width = 0, height = 0)
 }
 
 export function getRawMediaUrl(key?: string | null): string {
-  if (!key) return '';
+  if (!key || !key.trim()) return '';
 
-  if (key.startsWith('blob:') || key.startsWith('data:')) {
-    return key;
+  const trimmedKey = key.trim();
+
+  if (trimmedKey.startsWith('blob:') || trimmedKey.startsWith('data:')) {
+    return trimmedKey;
+  }
+
+  const resolvedApiUrl = resolveRelativeApiPath(trimmedKey);
+  if (resolvedApiUrl) {
+    return resolvedApiUrl;
   }
 
   const rustFsUrl = process.env.NEXT_PUBLIC_RUSTFS_URL || 'http://localhost:9100';
   const bucket = process.env.NEXT_PUBLIC_S3_BUCKET || 'calls-chat-media';
 
-  let rawKey = key;
+  let rawKey = trimmedKey;
 
   // Intercept RustFs full URLs and extract the key for backend proxy
-  if (key.startsWith(rustFsUrl)) {
+  if (trimmedKey.startsWith(rustFsUrl)) {
     const prefix = `${rustFsUrl}/${bucket}/`;
-    if (key.startsWith(prefix)) {
-      rawKey = key.slice(prefix.length);
+    if (trimmedKey.startsWith(prefix)) {
+      rawKey = trimmedKey.slice(prefix.length);
     }
-  } else if (key.startsWith('http://') || key.startsWith('https://')) {
-    return key;
+  } else if (trimmedKey.startsWith('http://') || trimmedKey.startsWith('https://')) {
+    return trimmedKey;
   }
 
   // Strip leading slash if any
   rawKey = rawKey.replace(/^\/+/, '');
 
   // Use the backend proxy endpoint for media streaming
-  const backendUrl =
-    process.env.NEXT_PUBLIC_BASE_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    'http://localhost:8000/api/v1';
+  const backendUrl = getBackendBaseUrl();
   let url = `${backendUrl}/media/download/${rawKey}`;
 
   // Public catalog assets and avatars do not require an authorization token.

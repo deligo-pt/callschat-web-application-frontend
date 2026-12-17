@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useUser, UserProfileData } from "@/context/UserContext";
 import { BusinessService } from "@/services/business.service";
-import { UserService } from "@/services/user.service";
+import { DefaultAvatarPreset, UserService } from "@/services/user.service";
 import { getOptimizedImageUrl, compressImage } from "@/utils/image";
 export interface ProfileFormData {
   displayName: string;
@@ -34,10 +34,12 @@ interface ProfileContextType {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   isLoading: boolean;
   isPending: boolean;
+  isSelectingPreset: boolean;
   activeMode: string;
   notificationsEnabled: boolean;
   setNotificationsEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   handleImageSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  handleSelectDefaultAvatar: (preset: DefaultAvatarPreset) => Promise<boolean>;
   handleSaveProfile: () => void;
   updateUserEmail: (newEmail: string | null) => Promise<boolean>;
   handleLogout: () => Promise<void>;
@@ -79,6 +81,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
 
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [isSelectingPreset, setIsSelectingPreset] = useState(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const activeMode = currentMode || userData?.currentMode || (userData?.accountType === "BUSINESS" ? "BUSINESS" : "PERSONAL");
@@ -110,8 +113,8 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
       website: businessProfile?.website || "",
     }));
 
-    if (globalUser.profile?.avatarUrl && !avatarFile) {
-      setAvatarPreview(getOptimizedImageUrl(globalUser.profile.avatarUrl, 200, 200));
+    if (!avatarFile) {
+      setAvatarPreview(getOptimizedImageUrl(globalUser.profile?.avatarUrl, 200, 200));
     }
 
     setIsLoading(false);
@@ -140,6 +143,43 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
         if (toastId) toast.dismiss(toastId);
         toast.error("Failed to process image");
       }
+    }
+  };
+
+  const handleSelectDefaultAvatar = async (preset: DefaultAvatarPreset): Promise<boolean> => {
+    setIsSelectingPreset(true);
+    try {
+      const res = await UserService.selectDefaultAvatar(preset.id);
+      if (res && res.success) {
+        const nextKey = res.data?.avatarUrl || preset.key;
+        setAvatarFile(null);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = "";
+        }
+        setAvatarPreview(getOptimizedImageUrl(nextKey, 200, 200));
+        setUserData((prev) =>
+          prev
+            ? {
+                ...prev,
+                profile: prev.profile ? { ...prev.profile, avatarUrl: nextKey } : prev.profile,
+              }
+            : prev
+        );
+        toast.success("Profile avatar updated!");
+        await refetchUser?.();
+        return true;
+      }
+      toast.error(res?.error?.message || res?.message || "Failed to update avatar");
+      return false;
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
+          "Failed to update avatar"
+      );
+      return false;
+    } finally {
+      setIsSelectingPreset(false);
     }
   };
 
@@ -280,10 +320,12 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
         fileInputRef,
         isLoading,
         isPending,
+        isSelectingPreset,
         activeMode,
         notificationsEnabled,
         setNotificationsEnabled,
         handleImageSelect,
+        handleSelectDefaultAvatar,
         handleSaveProfile,
         updateUserEmail,
         handleLogout,
