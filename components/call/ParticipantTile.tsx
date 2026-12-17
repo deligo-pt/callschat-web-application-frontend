@@ -3,7 +3,7 @@
 import React from "react";
 import { TrackReferenceOrPlaceholder, VideoTrack, useIsSpeaking, useConnectionQualityIndicator } from "@livekit/components-react";
 import { Track, ConnectionQuality } from "livekit-client";
-import { Mic, MicOff, Monitor, WifiOff } from "lucide-react";
+import { Mic, MicOff, Monitor, VideoOff, WifiOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useContacts } from "@/hooks/useContacts";
 import { getOptimizedImageUrl } from "@/utils/image";
@@ -93,11 +93,19 @@ export function ParticipantTile({
     }
   }
 
+  const initials =
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || "")
+      .join("") || "?";
+
   return (
     <div
       className={cn(
-        "relative flex h-full w-full flex-col overflow-hidden rounded-2xl bg-[#182229] shadow-xl transition-all duration-300 border border-white/5",
-        isSpeaking && !isScreenShare ? "ring-3 ring-[#25D366] shadow-[0_0_25px_rgba(37,211,102,0.45)]" : "ring-1 ring-white/10",
+        "relative flex h-full w-full flex-col overflow-hidden rounded-2xl bg-[#111B21] shadow-xl transition-all duration-300 border border-white/10",
+        isSpeaking && !isScreenShare ? "ring-2 ring-[#25D366] shadow-[0_0_24px_rgba(37,211,102,0.35)]" : "ring-1 ring-white/5",
         className
       )}
     >
@@ -114,7 +122,7 @@ export function ParticipantTile({
           )}
         />
       ) : (
-        <div className="flex h-full w-full items-center justify-center bg-[#111B21]">
+        <div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-[radial-gradient(circle_at_center,rgba(0,168,132,0.14)_0%,#111B21_58%,#0B1216_100%)] px-4">
           <div className="relative">
             {isSpeaking && (
               <>
@@ -123,17 +131,44 @@ export function ParticipantTile({
                 <div className="absolute -inset-2 rounded-full bg-radial from-[#25D366]/40 to-transparent blur-md animate-call-heartbeat-fast pointer-events-none" />
               </>
             )}
-            <img
-              src={getOptimizedImageUrl(avatarUrl)}
-              alt={name}
+            <div
               className={cn(
-                "relative h-24 w-24 md:h-32 md:w-32 rounded-full object-cover border-4 transition-all duration-300 shadow-xl bg-[#202C33]",
+                "relative flex h-24 w-24 md:h-32 md:w-32 items-center justify-center overflow-hidden rounded-full border-[3px] transition-all duration-300 shadow-2xl bg-gradient-to-br from-[#1F343D] to-[#111B21]",
                 isSpeaking
-                  ? "border-[#25D366] shadow-[0_0_30px_rgba(37,211,102,0.5)] animate-heartbeat-speaking"
-                  : "border-[#00A884] shadow-[0_0_15px_rgba(0,168,132,0.25)]"
+                  ? "border-[#25D366] shadow-[0_0_32px_rgba(37,211,102,0.45)] animate-heartbeat-speaking"
+                  : "border-[#00A884]/80 shadow-[0_0_24px_rgba(0,168,132,0.2)]"
               )}
-            />
+            >
+              <span className="text-2xl md:text-3xl font-semibold tracking-wide text-[#E9EDEF] select-none">
+                {initials}
+              </span>
+              <img
+                src={getOptimizedImageUrl(avatarUrl)}
+                alt={name}
+                onError={(e) => {
+                  e.currentTarget.style.display = "none";
+                }}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            </div>
+            {!isMicrophoneEnabled && (
+              <div className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full bg-[#EA0038] text-white shadow-lg ring-2 ring-[#0C1317]">
+                <MicOff className="h-4 w-4" />
+              </div>
+            )}
           </div>
+
+          {!hideName && (
+            <div className="flex flex-col items-center gap-1.5 text-center">
+              <span className="text-base md:text-lg font-semibold text-[#E9EDEF] tracking-tight max-w-[240px] truncate">
+                {name}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] border border-white/10 px-2.5 py-0.5 text-[11px] font-medium text-[#9BA8B0] backdrop-blur-md">
+                <VideoOff className="h-3 w-3 shrink-0" />
+                <span>{!isMicrophoneEnabled ? "Camera off · Muted" : "Camera off"}</span>
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -153,7 +188,7 @@ export function ParticipantTile({
           {/* Name Tag & Quality Indicator */}
           <div className="flex items-center gap-1.5">
             {!hideName && (
-              <div className="flex items-center gap-2 rounded-full bg-black/60 px-3 py-1 backdrop-blur-md border border-white/10 shadow-xs">
+              <div className="flex items-center gap-2 rounded-full bg-black/55 px-3 py-1 backdrop-blur-xl border border-white/10 shadow-xs">
                 {isScreenShare && <Monitor className="h-3.5 w-3.5 text-[#00A884]" />}
                 <span className="text-[12.5px] font-medium text-[#E9EDEF] truncate max-w-[120px] md:max-w-[200px]">
                   {isScreenShare

@@ -473,27 +473,27 @@ export const CustomCallLayout = ({
   // ─────────────────────────────────────────────────────────────────────────
   const ControlDock = ({ compact = false }: { compact?: boolean }) => (
     <div className={cn(
-      "flex items-center justify-between gap-1.5 sm:gap-3 md:gap-5 z-50 rounded-full bg-[#202C33]/90 px-3 sm:px-6 py-2.5 sm:py-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.6)] backdrop-blur-2xl border border-white/10 max-w-[96vw] sm:max-w-max overflow-x-auto no-scrollbar",
+      "flex items-center justify-between gap-1.5 sm:gap-2.5 z-50 rounded-full bg-[#162026]/85 px-3 sm:px-4 py-2 sm:py-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.65)] backdrop-blur-2xl border border-white/12 max-w-[96vw] sm:max-w-max overflow-x-auto no-scrollbar",
       compact
-        ? "absolute bottom-5 left-1/2 -translate-x-1/2"
-        : "absolute bottom-8 left-1/2 -translate-x-1/2"
+        ? "absolute bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2"
+        : "absolute bottom-6 left-1/2 -translate-x-1/2"
     )}>
       {/* Video Toggle */}
       <div className="flex flex-col items-center gap-1 shrink-0">
         <button
           onClick={() => localParticipant.setCameraEnabled(!isCameraEnabled)}
           className={cn(
-            "flex h-11 w-11 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 items-center justify-center rounded-full transition-all duration-200 cursor-pointer shadow-md active:scale-95",
+            "flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full transition-all duration-200 cursor-pointer active:scale-95 border",
             isCameraEnabled
-              ? "bg-[#00A884] text-white shadow-md hover:bg-[#008069]"
-              : "bg-[#2A3942] text-[#E9EDEF] hover:bg-[#374248] border border-white/10"
+              ? "bg-white/12 text-[#E9EDEF] hover:bg-white/20 border-white/10"
+              : "bg-[#EA0038]/90 text-white hover:bg-[#EA0038] border-red-400/30 shadow-[0_4px_14px_rgba(234,0,56,0.3)]"
           )}
           aria-label={isCameraEnabled ? "Turn off camera" : "Turn on camera"}
           title={isCameraEnabled ? "Turn off camera" : "Turn on camera"}
         >
-          {isCameraEnabled ? <Video className="h-5 w-5 md:h-6 md:w-6 shrink-0" /> : <VideoOff className="h-5 w-5 md:h-6 md:w-6 shrink-0" />}
+          {isCameraEnabled ? <Video className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" /> : <VideoOff className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />}
         </button>
-        <span className="text-[10px] sm:text-[11px] font-medium text-[#8696A0]">Video</span>
+        <span className="text-[10px] font-medium text-[#9BA8B0] leading-none">{isCameraEnabled ? "Video" : "Cam off"}</span>
       </div>
 
       {/* Mic Toggle */}
@@ -501,17 +501,17 @@ export const CustomCallLayout = ({
         <button
           onClick={() => localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)}
           className={cn(
-            "flex h-11 w-11 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 items-center justify-center rounded-full transition-all duration-200 cursor-pointer shadow-md active:scale-95",
+            "flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full transition-all duration-200 cursor-pointer active:scale-95 border",
             isMicrophoneEnabled
-              ? "bg-[#2A3942] text-[#E9EDEF] hover:bg-[#374248] border border-white/10"
-              : "bg-[#EA0038] text-white shadow-md hover:bg-[#d00030]"
+              ? "bg-white/12 text-[#E9EDEF] hover:bg-white/20 border-white/10"
+              : "bg-[#EA0038]/90 text-white hover:bg-[#EA0038] border-red-400/30 shadow-[0_4px_14px_rgba(234,0,56,0.3)]"
           )}
           aria-label={isMicrophoneEnabled ? "Mute Mic" : "Unmute Mic"}
           title={isMicrophoneEnabled ? "Mute Mic" : "Unmute Mic"}
         >
-          {isMicrophoneEnabled ? <Mic className="h-5 w-5 md:h-6 md:w-6 shrink-0" /> : <MicOff className="h-5 w-5 md:h-6 md:w-6 shrink-0" />}
+          {isMicrophoneEnabled ? <Mic className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" /> : <MicOff className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />}
         </button>
-        <span className="text-[10px] sm:text-[11px] font-medium text-[#8696A0]">{isMicrophoneEnabled ? "Mic" : "Muted"}</span>
+        <span className="text-[10px] font-medium text-[#9BA8B0] leading-none">{isMicrophoneEnabled ? "Mic" : "Muted"}</span>
       </div>
 
       {/* Screen Share Toggle */}
@@ -525,21 +525,21 @@ export const CustomCallLayout = ({
             }
           }}
           className={cn(
-            "flex h-11 w-11 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 items-center justify-center rounded-full transition-all duration-200 cursor-pointer shadow-md active:scale-95",
+            "flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full transition-all duration-200 cursor-pointer active:scale-95 border",
             isScreenShareEnabled
-              ? "bg-[#00A884] text-white shadow-md hover:bg-[#008069]"
-              : "bg-[#2A3942] text-[#E9EDEF] hover:bg-[#374248] border border-white/10"
+              ? "bg-[#00A884] text-white hover:bg-[#008f70] border-[#25D366]/30 shadow-[0_4px_14px_rgba(0,168,132,0.35)]"
+              : "bg-white/12 text-[#E9EDEF] hover:bg-white/20 border-white/10"
           )}
           aria-label={isScreenShareEnabled ? "Stop sharing screen" : "Share screen"}
           title={isScreenShareEnabled ? "Stop sharing screen" : "Share screen"}
         >
           {isScreenShareEnabled ? (
-            <ScreenShareOff className="h-5 w-5 md:h-6 md:w-6 shrink-0" />
+            <ScreenShareOff className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
           ) : (
-            <ScreenShare className="h-5 w-5 md:h-6 md:w-6 shrink-0" />
+            <ScreenShare className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
           )}
         </button>
-        <span className="text-[10px] sm:text-[11px] font-medium text-[#8696A0]">
+        <span className="text-[10px] font-medium text-[#9BA8B0] leading-none">
           {isScreenShareEnabled ? "Sharing" : "Share"}
         </span>
       </div>
@@ -549,43 +549,45 @@ export const CustomCallLayout = ({
         <button
           onClick={() => setIsSpeakerMuted(!isSpeakerMuted)}
           className={cn(
-            "flex h-11 w-11 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 items-center justify-center rounded-full transition-all duration-200 cursor-pointer shadow-md active:scale-95",
+            "flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full transition-all duration-200 cursor-pointer active:scale-95 border",
             !isSpeakerMuted
-              ? "bg-[#2A3942] text-[#E9EDEF] hover:bg-[#374248] border border-white/10"
-              : "bg-[#EA0038] text-white shadow-md hover:bg-[#d00030]"
+              ? "bg-white/12 text-[#E9EDEF] hover:bg-white/20 border-white/10"
+              : "bg-[#EA0038]/90 text-white hover:bg-[#EA0038] border-red-400/30 shadow-[0_4px_14px_rgba(234,0,56,0.3)]"
           )}
           aria-label={!isSpeakerMuted ? "Mute Speaker" : "Unmute Speaker"}
           title={!isSpeakerMuted ? "Mute Speaker" : "Unmute Speaker"}
         >
-          {!isSpeakerMuted ? <Volume2 className="h-5 w-5 md:h-6 md:w-6 shrink-0" /> : <VolumeX className="h-5 w-5 md:h-6 md:w-6 shrink-0" />}
+          {!isSpeakerMuted ? <Volume2 className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" /> : <VolumeX className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />}
         </button>
-        <span className="text-[10px] sm:text-[11px] font-medium text-[#8696A0]">Speaker</span>
+        <span className="text-[10px] font-medium text-[#9BA8B0] leading-none">Speaker</span>
       </div>
+
+      <div className="h-7 w-px bg-white/10 mx-0.5 shrink-0" aria-hidden="true" />
 
       {/* Add Participant shortcut */}
       <div className="flex flex-col items-center gap-1 shrink-0">
         <button
           onClick={onOpenInvite}
-          className="flex h-11 w-11 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 items-center justify-center rounded-full bg-[#2A3942] text-[#E9EDEF] hover:bg-[#374248] hover:text-[#00A884] border border-white/10 transition-all duration-200 cursor-pointer shadow-md active:scale-95"
+          className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-[#D1D7DB] hover:bg-white/[0.14] hover:text-white border border-white/10 transition-all duration-200 cursor-pointer active:scale-95"
           aria-label="Add People"
           title="Add People to Call"
         >
-          <UserPlus className="h-5 w-5 md:h-6 md:w-6 shrink-0" />
+          <UserPlus className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
         </button>
-        <span className="text-[10px] sm:text-[11px] font-medium text-[#8696A0]">Add</span>
+        <span className="text-[10px] font-medium text-[#9BA8B0] leading-none">Add</span>
       </div>
 
       {/* Device Settings shortcut */}
       <div className="flex flex-col items-center gap-1 shrink-0">
         <button
           onClick={handleSettingsClick}
-          className="flex h-11 w-11 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 items-center justify-center rounded-full bg-[#2A3942] text-[#E9EDEF] hover:bg-[#374248] hover:text-[#00A884] border border-white/10 transition-all duration-200 cursor-pointer shadow-md active:scale-95"
+          className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-[#D1D7DB] hover:bg-white/[0.14] hover:text-white border border-white/10 transition-all duration-200 cursor-pointer active:scale-95"
           aria-label="Device Settings"
           title="Audio & Video Settings"
         >
-          <Settings className="h-5 w-5 md:h-6 md:w-6 shrink-0" strokeWidth={1.9} />
+          <Settings className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" strokeWidth={1.9} />
         </button>
-        <span className="text-[10px] sm:text-[11px] font-medium text-[#8696A0]">Settings</span>
+        <span className="text-[10px] font-medium text-[#9BA8B0] leading-none">Settings</span>
       </div>
 
       {/* Pop out to Standalone Window (hidden on mobile touch screens) */}
@@ -593,13 +595,13 @@ export const CustomCallLayout = ({
         <div className="hidden sm:flex flex-col items-center gap-1 shrink-0">
           <button
             onClick={popOutCallWindow}
-            className="flex h-11 w-11 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 items-center justify-center rounded-full bg-[#2A3942] text-[#E9EDEF] hover:bg-[#374248] hover:text-[#00A884] border border-white/10 transition-all duration-200 cursor-pointer shadow-md active:scale-95"
+            className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-[#D1D7DB] hover:bg-white/[0.14] hover:text-white border border-white/10 transition-all duration-200 cursor-pointer active:scale-95"
             aria-label="Open in separate window"
             title="Open in separate window"
           >
-            <ExternalLink className="h-5 w-5 md:h-6 md:w-6 shrink-0" />
+            <ExternalLink className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
           </button>
-          <span className="text-[10px] sm:text-[11px] font-medium text-[#8696A0]">Pop out</span>
+          <span className="text-[10px] font-medium text-[#9BA8B0] leading-none">Pop out</span>
         </div>
       )}
 
@@ -607,27 +609,29 @@ export const CustomCallLayout = ({
         <div className="hidden sm:flex flex-col items-center gap-1 shrink-0">
           <button
             onClick={onReturnToMain}
-            className="flex h-11 w-11 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 items-center justify-center rounded-full bg-[#2A3942] text-[#E9EDEF] hover:bg-[#374248] hover:text-[#25D366] border border-white/10 transition-all duration-200 cursor-pointer shadow-md active:scale-95"
+            className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-[#D1D7DB] hover:bg-white/[0.14] hover:text-[#25D366] border border-white/10 transition-all duration-200 cursor-pointer active:scale-95"
             aria-label="Return to tab"
             title="Return to main tab"
           >
-            <ArrowDownLeft className="h-5 w-5 md:h-6 md:w-6 text-[#25D366] shrink-0" />
+            <ArrowDownLeft className="h-4 w-4 sm:h-5 sm:w-5 text-[#25D366] shrink-0" />
           </button>
-          <span className="text-[10px] sm:text-[11px] font-medium text-[#8696A0]">Return</span>
+          <span className="text-[10px] font-medium text-[#9BA8B0] leading-none">Return</span>
         </div>
       )}
+
+      <div className="h-7 w-px bg-white/10 mx-0.5 shrink-0" aria-hidden="true" />
 
       {/* End Call Button */}
       <div className="flex flex-col items-center gap-1 shrink-0">
         <button
           onClick={handleEndCall}
-          className="flex h-11 w-11 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 items-center justify-center rounded-full bg-[#EA0038] text-white transition-all duration-200 hover:bg-[#d00030] hover:scale-105 active:scale-95 shadow-[0_0_25px_rgba(234,0,56,0.4)] cursor-pointer"
+          className="flex h-10 sm:h-11 px-4 sm:px-5 shrink-0 items-center justify-center rounded-full bg-[#EA0038] text-white transition-all duration-200 hover:bg-[#d00030] hover:scale-[1.03] active:scale-95 shadow-[0_6px_20px_rgba(234,0,56,0.35)] cursor-pointer"
           aria-label="End call"
           title="End Call"
         >
-          <PhoneOff className="h-5 w-5 md:h-6 md:w-6 shrink-0" fill="currentColor" />
+          <PhoneOff className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" fill="currentColor" />
         </button>
-        <span className="text-[10px] sm:text-[11px] font-medium text-red-400">End</span>
+        <span className="text-[10px] font-medium text-red-400 leading-none">End</span>
       </div>
     </div>
   );
@@ -1345,54 +1349,54 @@ export const CustomCallLayout = ({
     <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#0C1317]">
       
       {/* Top Header */}
-      <div className="absolute left-0 top-0 z-40 flex w-full items-center justify-between p-4 md:p-6 bg-gradient-to-b from-black/70 to-transparent">
+      <div className="pointer-events-none absolute left-0 top-0 z-40 flex w-full items-center justify-between p-4 md:p-5 bg-gradient-to-b from-black/60 via-black/25 to-transparent">
         <button
           onClick={handleBackNavigation}
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-[#202C33]/80 text-white hover:bg-[#2A3942] backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+          className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full bg-[#162026]/75 text-white hover:bg-white/15 backdrop-blur-xl border border-white/10 shadow-lg transition-colors cursor-pointer"
           aria-label={isStandaloneWindow ? "Return to tab" : "Minimize to chat"}
           title={isStandaloneWindow ? "Return to tab" : "Minimize to chat"}
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
 
-        <div className="flex flex-col items-center gap-0.5">
-          <div className="flex items-center gap-1.5">
-            <span className="relative flex h-2 w-2 items-center justify-center">
-              <span className="absolute inline-flex h-full w-full rounded-full bg-[#25D366] opacity-75 animate-heartbeat-dot" />
-              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#25D366]" />
-            </span>
-            <h2 className="text-[16px] font-semibold tracking-wide text-[#E9EDEF]">
-              {isMultiParty ? "Group Video Call" : "Video Call"}
-            </h2>
-          </div>
-          <span className="text-[13px] font-semibold text-[#25D366]">
+        <div className="pointer-events-auto flex items-center gap-2.5 rounded-full bg-[#162026]/75 px-4 py-1.5 backdrop-blur-xl border border-white/10 shadow-lg max-w-[60vw]">
+          <span className="relative flex h-2 w-2 items-center justify-center shrink-0">
+            <span className="absolute inline-flex h-full w-full rounded-full bg-[#25D366] opacity-75 animate-heartbeat-dot" />
+            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#25D366]" />
+          </span>
+          <h2 className="text-[13.5px] sm:text-[14.5px] font-semibold tracking-tight text-[#E9EDEF] truncate">
+            {isMultiParty ? (activeCall?.peerName || "Group Video Call") : singlePeerName}
+          </h2>
+          <span className="text-white/25 shrink-0">·</span>
+          <Lock className="h-3 w-3 text-[#00A884] shrink-0 hidden sm:block" />
+          <span className="text-[12.5px] font-medium font-mono tabular-nums text-[#25D366] shrink-0">
             {formatDuration(duration)}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="pointer-events-auto flex items-center gap-2">
           {!isStandaloneWindow && popOutCallWindow && (
             <button
               onClick={popOutCallWindow}
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#202C33]/80 text-white hover:bg-[#2A3942] hover:text-[#00A884] backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#162026]/75 text-white hover:bg-white/15 hover:text-[#00A884] backdrop-blur-xl border border-white/10 shadow-lg transition-colors cursor-pointer"
               title="Pop out to separate window"
             >
-              <ExternalLink className="h-5 w-5" />
+              <ExternalLink className="h-4 w-4 sm:h-5 sm:w-5" />
             </button>
           )}
           {isStandaloneWindow && onReturnToMain && (
             <button
               onClick={onReturnToMain}
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#202C33]/80 text-white hover:bg-[#2A3942] hover:text-[#25D366] backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#162026]/75 text-white hover:bg-white/15 hover:text-[#25D366] backdrop-blur-xl border border-white/10 shadow-lg transition-colors cursor-pointer"
               title="Return call to main window"
             >
-              <ArrowDownLeft className="h-5 w-5 text-[#25D366]" />
+              <ArrowDownLeft className="h-4 w-4 sm:h-5 sm:w-5 text-[#25D366]" />
             </button>
           )}
           {!isStandaloneWindow && (
             <button
               onClick={() => setIsCallMinimized(true)}
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#202C33]/80 text-white hover:bg-[#2A3942] backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#162026]/75 text-white hover:bg-white/15 backdrop-blur-xl border border-white/10 shadow-lg transition-colors cursor-pointer"
               title="Minimize Call"
             >
               <ChevronDown className="h-5 w-5" />
@@ -1400,11 +1404,11 @@ export const CustomCallLayout = ({
           )}
           <button
             onClick={onOpenInvite}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-[#202C33]/80 text-white hover:bg-[#2A3942] hover:text-[#00A884] backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-[#162026]/75 text-white hover:bg-white/15 hover:text-[#00A884] backdrop-blur-xl border border-white/10 shadow-lg transition-colors cursor-pointer"
             title="Add participant"
             aria-label="Invite someone to this call"
           >
-            <UserPlus className="h-5 w-5" />
+            <UserPlus className="h-4 w-4 sm:h-5 sm:w-5" />
           </button>
         </div>
       </div>
@@ -1412,14 +1416,14 @@ export const CustomCallLayout = ({
       {/* Main Video Area */}
       <div className={cn(
         "flex-1 flex flex-col overflow-hidden",
-        screenShareTrack ? "pt-16 sm:pt-20 pb-4 px-2 sm:px-4 md:px-6" : "pt-20 pb-28 px-4 md:px-6"
+        screenShareTrack ? "pt-16 sm:pt-20 pb-4 px-2 sm:px-4 md:px-6" : "p-2.5 sm:p-4"
       )}>
         {screenShareTrack ? (
           renderScreenShareLayout()
         ) : isOneOnOne && localTrack && remoteTrack ? (
           // 1-on-1 Picture-in-Picture Layout
-          <div className="relative w-full h-full max-w-5xl mx-auto rounded-3xl overflow-visible shadow-2xl bg-[#111B21]">
-             <div className="absolute inset-0 rounded-3xl overflow-hidden bg-black">
+          <div className="relative w-full h-full max-w-[1440px] mx-auto rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl bg-[#0E171C] ring-1 ring-white/10">
+             <div className="absolute inset-0 bg-[#0B1216]">
                 <ParticipantTile 
                   key={`${remoteTrack.participant.identity}-remote`} 
                   trackRef={remoteTrack} 
@@ -1429,9 +1433,19 @@ export const CustomCallLayout = ({
                 />
              </div>
              
-             {/* PiP Local Video */}
-             <div className="absolute bottom-6 right-6 w-32 h-44 md:w-48 md:h-64 z-20 rounded-2xl overflow-hidden shadow-2xl border-2 border-white/20">
-                <ParticipantTile key={`${localTrack.participant.identity}-local`} trackRef={localTrack} disableOverlay hideName className="shadow-none rounded-none" />
+             {/* PiP Local Video — elevated cleanly above the bottom ControlDock */}
+             <div className="absolute bottom-24 right-3 sm:bottom-28 sm:right-5 w-28 h-36 sm:w-52 sm:h-auto sm:aspect-video md:w-60 z-30 rounded-2xl overflow-hidden shadow-[0_18px_40px_rgba(0,0,0,0.7)] ring-1 ring-white/20 bg-[#111B21] transition-all duration-300">
+                <ParticipantTile key={`${localTrack.participant.identity}-local`} trackRef={localTrack} disableOverlay hideName className="shadow-none rounded-none border-0 ring-0" />
+                <div className="pointer-events-none absolute bottom-2 left-2 right-2 flex items-center justify-between z-10">
+                  <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10.5px] font-medium text-[#E9EDEF] backdrop-blur-md border border-white/10">
+                    You
+                  </span>
+                  {!isMicrophoneEnabled && (
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#EA0038] text-white shadow-sm">
+                      <MicOff className="h-3 w-3" />
+                    </span>
+                  )}
+                </div>
              </div>
 
              {/* Dock overlaying the bottom edge */}
@@ -1440,7 +1454,7 @@ export const CustomCallLayout = ({
         ) : (
           // Group Call or multi-party layout
           <div className="relative w-full h-full">
-            <div className={cn("absolute inset-0 z-0", gridClass)}>
+            <div className={cn("absolute inset-0 z-0 pt-16 pb-24 px-1 sm:px-2", gridClass)}>
               {tracks.map((trackRef, idx) => (
                 <ParticipantTile
                   key={`${trackRef.participant.identity}-${trackRef.source}-${idx}`}
