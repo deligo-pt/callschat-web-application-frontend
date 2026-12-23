@@ -353,11 +353,13 @@ function ChatRoomPageContent() {
 
     const init = async () => {
       try {
+        let myUserId = "";
         const token = localStorage.getItem("accessToken");
         if (token) {
           const decoded = parseJwt(token);
           if (decoded) {
-            setCurrentUserId(decoded.sub || decoded.id || "");
+            myUserId = decoded.sub || decoded.id || "";
+            setCurrentUserId(myUserId);
           }
         }
 
@@ -453,6 +455,33 @@ function ChatRoomPageContent() {
           // fall through to fallback contact lookup if fetchMyConversations fails
         }
 
+        let cachedUnlistedName = "";
+        let cachedUnlistedAvatar = "";
+        if (!finalRecipientId && typeof window !== "undefined" && conversationId) {
+          try {
+            const cachedPeer = sessionStorage.getItem(`active_peer_${conversationId}`);
+            if (cachedPeer && cachedPeer !== "null" && cachedPeer !== "undefined") {
+              finalRecipientId = cachedPeer;
+            }
+            if (myUserId) {
+              const rawUnlisted = sessionStorage.getItem(`callschat_unlisted_convs_${myUserId}`);
+              if (rawUnlisted) {
+                const parsed = JSON.parse(rawUnlisted);
+                if (Array.isArray(parsed)) {
+                  const match = parsed.find((c: { id?: string }) => c?.id === conversationId);
+                  if (match) {
+                    if (!finalRecipientId && match.otherUserId) {
+                      finalRecipientId = match.otherUserId;
+                    }
+                    if (match.otherUserName) cachedUnlistedName = match.otherUserName;
+                    if (match.otherUserAvatar) cachedUnlistedAvatar = match.otherUserAvatar;
+                  }
+                }
+              }
+            }
+          } catch {}
+        }
+
         if (finalRecipientId && finalRecipientId !== "null" && finalRecipientId !== "undefined") {
           setRecipientId(finalRecipientId);
           if (typeof window !== "undefined" && conversationId) {
@@ -466,14 +495,14 @@ function ChatRoomPageContent() {
             {
               userId: finalRecipientId,
               phone: contact?.phoneNumber,
-              profileDisplayName: contact?.customName || contact?.displayName,
+              profileDisplayName: contact?.customName || contact?.displayName || cachedUnlistedName || undefined,
             },
             contact
           );
 
           setIsRecipientInContacts(Boolean(contact || resolved.isSaved));
 
-          const displayName = resolved.title || "Chat";
+          const displayName = resolved.title || cachedUnlistedName || "Chat";
           const isVerifiedPeer = Boolean(contact?.isVerified);
           const peerAccountType = (contact as any)?.accountType || "USER";
 
@@ -482,6 +511,7 @@ function ChatRoomPageContent() {
             name: displayName,
             avatarUrl:
               contact?.avatarUrl ||
+              cachedUnlistedAvatar ||
               `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=F4F6FC&color=3B58F5`,
             isOnline: false,
             isVerified: isVerifiedPeer,
@@ -597,6 +627,73 @@ function ChatRoomPageContent() {
     isLoadingMore,
     retryMessage,
   } = useChat(conversationId, currentUserId, recipientId, isBizChat);
+
+  // ── Fallback Peer Resolution from Message History ────────────────────────
+  // When an unlisted or direct-URL thread is opened without ?recipientId=,
+  // derive the peer's userId from loaded messages so header & calls work cleanly.
+  useEffect(() => {
+    if (isBizChat || !currentUserId) return;
+
+    if (!recipientId && messages.length > 0) {
+      const peerMsg = messages.find(
+        (m) => m.senderId && m.senderId !== currentUserId && m.senderId !== "system" && !m.isSystem
+      );
+      if (peerMsg?.senderId) {
+        const derivedPeerId = peerMsg.senderId;
+        setRecipientId(derivedPeerId);
+        if (typeof window !== "undefined" && conversationId) {
+          try {
+            sessionStorage.setItem(`active_peer_${conversationId}`, derivedPeerId);
+          } catch {}
+        }
+        const contact = getContact(derivedPeerId);
+        const resolved = resolveDisplayName(
+          {
+            userId: derivedPeerId,
+            phone: contact?.phoneNumber,
+            profileDisplayName: contact?.customName || contact?.displayName,
+          },
+          contact
+        );
+        const displayName = resolved.title || "Chat";
+        setRecipient((prev) =>
+          prev ?? {
+            id: derivedPeerId,
+            name: displayName,
+            avatarUrl:
+              contact?.avatarUrl ||
+              `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=F4F6FC&color=3B58F5`,
+            isOnline: false,
+            isVerified: Boolean(contact?.isVerified),
+            accountType: (contact as any)?.accountType || "USER",
+            phone: contact?.phoneNumber || undefined,
+          }
+        );
+      }
+    } else if (recipientId && !recipient) {
+      const contact = getContact(recipientId);
+      const resolved = resolveDisplayName(
+        {
+          userId: recipientId,
+          phone: contact?.phoneNumber,
+          profileDisplayName: contact?.customName || contact?.displayName,
+        },
+        contact
+      );
+      const displayName = resolved.title || "Chat";
+      setRecipient({
+        id: recipientId,
+        name: displayName,
+        avatarUrl:
+          contact?.avatarUrl ||
+          `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=F4F6FC&color=3B58F5`,
+        isOnline: false,
+        isVerified: Boolean(contact?.isVerified),
+        accountType: (contact as any)?.accountType || "USER",
+        phone: contact?.phoneNumber || undefined,
+      });
+    }
+  }, [recipientId, recipient, messages, currentUserId, isBizChat, conversationId, getContact]);
 
   // ── Disappear ticker ─────────────────────────────────────────────────────
   // Runs every second ONLY when there are active disappearing messages so timers
@@ -952,7 +1049,7 @@ function ChatRoomPageContent() {
               <div className="flex flex-col">
                 <div className="flex items-center gap-1.5">
                   <h2 className="text-[16px] font-semibold text-[#111B21] dark:text-[#E9EDEF] tracking-tight group-hover:text-[#00A884] transition-colors">
-                    {recipient?.name || "Loading..."}
+                    {recipient?.name || (isInitializing ? "Loading..." : "Chat")}
                   </h2>
                   {recipient?.isVerified && (
                     <VerifiedBadge
