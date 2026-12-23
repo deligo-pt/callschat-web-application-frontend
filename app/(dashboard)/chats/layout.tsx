@@ -524,12 +524,16 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
 
           // 1. Check IndexedDB persistent cache first (instant — no crypto)
           let plain: string | null = null;
+          let cameFromPreview = false;
           if (msgId) plain = await getDecryptedMessage(myId, msgId);
           if (!plain && msgNonce) plain = await getDecryptedMessage(myId, `nonce_${msgNonce}`);
 
-          // 2. Use previewText if the sender attached one (fast fallback)
+          // 2. Use previewText if the sender attached one (fast UI preview only — NEVER persist to IndexedDB)
           const preview = payload.previewText || (payload.encryptedKeys as any)?.previewText;
-          if (!plain && preview) plain = preview;
+          if (!plain && preview) {
+            plain = preview;
+            cameFromPreview = true;
+          }
 
           // 3. Full pairwise decryption (online, uses fetched peer key)
           if (!plain && msgNonce) {
@@ -565,10 +569,12 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
             } catch {}
           }
 
-          // 4. Persist to IndexedDB and update preview state
+          // 4. Persist to IndexedDB ONLY when truly decrypted (never cache truncated 100-char previewText)
           if (plain) {
-            if (msgId) void storeDecryptedMessage(myId, msgId, plain);
-            if (msgNonce) void storeDecryptedMessage(myId, `nonce_${msgNonce}`, plain);
+            if (!cameFromPreview) {
+              if (msgId) void storeDecryptedMessage(myId, msgId, plain);
+              if (msgNonce) void storeDecryptedMessage(myId, `nonce_${msgNonce}`, plain);
+            }
             setDecryptedPreviews((prev) => ({
               ...prev,
               ...(msgId ? { [msgId]: plain! } : {}),

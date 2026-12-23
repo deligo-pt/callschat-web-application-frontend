@@ -769,16 +769,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             if (msg.ciphertext) sentPlaintextCacheRef.current.set(msg.ciphertext, locallyStored);
             return;
           }
-
-          // Fast path for sender's own message: previewText
-          if (msg.senderId === currentUserIdRef.current) {
-            const preview = msg.previewText || rawEncKeys?.previewText;
-            if (preview && isValidPlaintext(preview)) {
-              decryptedTextsMap.set(msg.id, preview);
-              sentPlaintextCacheRef.current.set(msg.id, preview);
-              void storeDecryptedMessage(currentUserIdRef.current, msg.id, preview);
-            }
-          }
+          // Note: Do NOT short-circuit to truncated 100-char previewText here;
+          // let Pass 2 decrypt the full ciphertext first, falling back to previewText only if decryption fails.
         })
       );
 
@@ -879,9 +871,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             }
           }
 
-          // 4. Sender previewText fallback
+          // 4. Sender previewText fallback (display-only; never persist truncated 100-char preview to IndexedDB)
+          let usedSenderPreviewFallback = false;
           if (!resolvedText && (msg.previewText || encKeys?.previewText)) {
             resolvedText = msg.previewText || encKeys.previewText;
+            usedSenderPreviewFallback = true;
           }
 
           if (!resolvedText) {
@@ -890,7 +884,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
           if (resolvedText) {
             decryptedTextsMap.set(msg.id, resolvedText);
-            if (isValidPlaintext(resolvedText)) {
+            if (isValidPlaintext(resolvedText) && !usedSenderPreviewFallback) {
               sentPlaintextCacheRef.current.set(msg.id, resolvedText);
               if (msg.nonce) sentPlaintextCacheRef.current.set(msg.nonce, resolvedText);
               if (msg.ciphertext) sentPlaintextCacheRef.current.set(msg.ciphertext, resolvedText);
@@ -1014,13 +1008,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             }
           }
 
-          // 5. Peer preview fallback if available (prevents lock-out or premature retry expiration)
+          // 5. Peer preview fallback if available (display-only; never persist truncated 100-char preview to IndexedDB)
           if (!decryptedTextsMap.has(msg.id)) {
             const peerPreview = msg.previewText || encKeys?.previewText;
             if (peerPreview && isValidPlaintext(peerPreview)) {
               decryptedTextsMap.set(msg.id, peerPreview);
-              sentPlaintextCacheRef.current.set(msg.id, peerPreview);
-              void storeDecryptedMessage(currentUserIdRef.current, msg.id, peerPreview);
             }
           }
         }
@@ -1460,6 +1452,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
           let text = "";
           let decryptedRealtime = false;
+          let usedPreviewFallback = false;
 
           if (isMyMessage) {
             // 1. Recover our own sent message from local memory cache
@@ -1494,16 +1487,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               }
             }
 
-            // 3. Prioritize previewText from payload or encKeys for sender's own message (0ms instant recovery)
-            if (!decryptedRealtime && (payload.previewText || encKeys?.previewText)) {
-              const preview = payload.previewText || encKeys.previewText;
-              if (isValidPlaintext(preview)) {
-                text = preview;
-                decryptedRealtime = true;
-              }
-            }
-
-            // 4. Check IndexedDB persistent store for nonce, ID, or ciphertext (fallback)
+            // 3. Check IndexedDB persistent store for nonce, ID, or ciphertext before falling back to previewText
             if (!decryptedRealtime) {
               let stored =
                 (payload.id ? sentPlaintextCacheRef.current.get(payload.id) : null) ||
@@ -1596,10 +1580,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               }
             }
 
-            // 6. Preview text fallback for self-message (instant recovery)
+            // 6. Preview text fallback for self-message (display-only; never persist truncated preview)
             if (!decryptedRealtime && (payload.previewText || encKeys?.previewText)) {
               text = payload.previewText || encKeys.previewText;
               decryptedRealtime = true;
+              usedPreviewFallback = true;
             }
           } else {
             // Message sent by peer: Libsignal (Double Ratchet), Multi-Device, X3DH receiver, or pairwise fallback
@@ -1759,6 +1744,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             } else if ((payload.previewText || encKeys?.previewText) && isValidPlaintext(payload.previewText || encKeys?.previewText)) {
               text = payload.previewText || encKeys.previewText;
               decryptedRealtime = true;
+              usedPreviewFallback = true;
               console.log("✅ [Socket] Recovered via previewText fallback");
             } else {
               text = "⏳ Waiting for this message. This may take a while.";
@@ -1770,8 +1756,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
           console.log("âœ… [Socket] Decrypted message:", text);
 
-          // Cache message in volatile memory and durable IndexedDB
-          if (text && isValidPlaintext(text)) {
+          // Cache message in volatile memory and durable IndexedDB (skip when only truncated previewText was used)
+          if (text && isValidPlaintext(text) && !usedPreviewFallback) {
             if (payload.id) {
               sentPlaintextCacheRef.current.set(payload.id, text);
               void storeDecryptedMessage(currentUserIdRef.current, payload.id, text);
