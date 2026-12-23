@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useState, useCallback, useMemo } from "react";
 import { Zap } from "lucide-react";
 import { useUser } from "@/context/UserContext";
 import type { QuickReply } from "@/services/automation.service";
@@ -16,37 +16,27 @@ export function useQuickReply({
   disabled?: boolean;
 }) {
   const { quickReplies } = useUser();
-  const [isOpen, setIsOpen] = useState(false);
-  const [filteredReplies, setFilteredReplies] = useState<QuickReply[]>([]);
+  const [dismissedForText, setDismissedForText] = useState<string | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  // Evaluate query at the end of text
-  useEffect(() => {
-    if (disabled || !quickReplies || quickReplies.length === 0) {
-      setIsOpen(false);
-      return;
+  // Pure derivation — zero useEffect / zero setState during typing (prevents React #185)
+  const filteredReplies = useMemo<QuickReply[]>(() => {
+    if (disabled || !quickReplies || quickReplies.length === 0 || !text.includes("/")) {
+      return [];
     }
 
     // Match if the string currently ends with a slash command or prefix (e.g., "/pr" or "Hello /pr")
     const match = text.match(/(?:^|\s)(\/[a-zA-Z0-9_-]*)$/);
-    if (!match) {
-      setIsOpen(false);
-      return;
-    }
+    if (!match) return [];
 
     const slashToken = match[1].toLowerCase();
-    const matches = quickReplies.filter((qr) =>
+    return quickReplies.filter((qr) =>
       qr.shortcut.toLowerCase().startsWith(slashToken)
     );
-
-    if (matches.length > 0) {
-      setFilteredReplies(matches);
-      setSelectedIndex((prev) => (prev >= matches.length ? 0 : prev));
-      setIsOpen(true);
-    } else {
-      setIsOpen(false);
-    }
   }, [text, quickReplies, disabled]);
+
+  const isOpen = filteredReplies.length > 0 && dismissedForText !== text;
+  const safeSelectedIndex = selectedIndex >= filteredReplies.length ? 0 : selectedIndex;
 
   const selectReply = useCallback(
     (qr: QuickReply) => {
@@ -58,10 +48,12 @@ export function useQuickReply({
         const prefix = text.substring(0, lastIndex);
         const newText = prefix + qr.content + " ";
         onTextChange(newText);
+        setDismissedForText(newText);
       } else {
-        onTextChange(qr.content + " ");
+        const newText = qr.content + " ";
+        onTextChange(newText);
+        setDismissedForText(newText);
       }
-      setIsOpen(false);
     },
     [text, onTextChange]
   );
@@ -82,7 +74,7 @@ export function useQuickReply({
       }
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
-        const item = filteredReplies[selectedIndex];
+        const item = filteredReplies[safeSelectedIndex];
         if (item) {
           selectReply(item);
         }
@@ -90,18 +82,18 @@ export function useQuickReply({
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        setIsOpen(false);
+        setDismissedForText(text);
         return true;
       }
       return false;
     },
-    [isOpen, filteredReplies, selectedIndex, selectReply]
+    [isOpen, filteredReplies, safeSelectedIndex, selectReply, text]
   );
 
   return {
     isOpen,
     filteredReplies,
-    selectedIndex,
+    selectedIndex: safeSelectedIndex,
     setSelectedIndex,
     handleKeyDown,
     selectReply,

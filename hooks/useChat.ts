@@ -319,8 +319,87 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
   // E2EE Resilient Retry Protocol State & Caches
   const messagesRef = useRef<ChatMessage[]>([]);
   const sentPlaintextCacheRef = useRef<Map<string, string>>(new Map());
-  const recentSentPlaintextsRef = useRef<{ text: string; nonce?: string | null; ciphertext?: string | null; timestamp: number }[]>([]);
+  const recentSentPlaintextsRef = useRef<{ text: string; optimisticId?: string; nonce?: string | null; ciphertext?: string | null; timestamp: number }[]>([]);
+  const pendingOptimisticByKeyRef = useRef<Map<string, string>>(new Map());
+  const optimisticSeqRef = useRef<number>(0);
   const retryRequestedMessagesRef = useRef<Set<string>>(new Set());
+
+  // Deterministic optimistic-to-server reconciliation (Exact nonce/ciphertext -> Text FIFO -> Sender FIFO).
+  // Prevents LIFO collisions during rapid bursts and never hijacks optimistic rows with peer messages.
+  const findMatchingOptimisticIndex = useCallback(
+    (
+      list: ChatMessage[],
+      payload: { senderId?: string; sender?: { id?: string }; nonce?: string | null; ciphertext?: string | null },
+      myUid: string,
+      resolvedText?: string | null
+    ): number => {
+      const nonceKey = payload.nonce || null;
+      const cipherKey = payload.ciphertext || null;
+      const matchedOptId =
+        (nonceKey ? pendingOptimisticByKeyRef.current.get(nonceKey) : undefined) ||
+        (cipherKey ? pendingOptimisticByKeyRef.current.get(cipherKey) : undefined) ||
+        null;
+
+      const payloadSender = payload.senderId || payload.sender?.id || "";
+      const isMine = Boolean(matchedOptId || (myUid && payloadSender === myUid));
+      if (!isMine) return -1;
+
+      if (matchedOptId) {
+        const exactIdx = list.findIndex((m) => m.id === matchedOptId);
+        if (exactIdx !== -1) {
+          if (nonceKey) pendingOptimisticByKeyRef.current.delete(nonceKey);
+          if (cipherKey) pendingOptimisticByKeyRef.current.delete(cipherKey);
+          return exactIdx;
+        }
+      }
+
+      if (resolvedText) {
+        const textFifoIdx = list.findIndex(
+          (m) =>
+            m.id.startsWith("optimistic-") &&
+            (!m.senderId || m.senderId === myUid) &&
+            m.text === resolvedText
+        );
+        if (textFifoIdx !== -1) return textFifoIdx;
+      }
+
+      return list.findIndex(
+        (m) => m.id.startsWith("optimistic-") && (!m.senderId || m.senderId === myUid)
+      );
+    },
+    []
+  );
+
+  // Merge server receipts, optimistic receipts, and buffered early DELIVERED/SEEN receipts
+  const mergeBufferedReceipts = useCallback(
+    (
+      messageId: string | undefined,
+      base: MessageReceipt[] = [],
+      opt?: MessageReceipt[]
+    ): MessageReceipt[] => {
+      const pendingForMsg = messageId ? pendingReceiptsRef.current.get(messageId) || [] : [];
+      const res: MessageReceipt[] = [...base];
+      const mergeList = (items?: MessageReceipt[]) => {
+        if (!items) return;
+        for (const r of items) {
+          const idx = res.findIndex((x) => x.userId === r.userId);
+          if (idx !== -1) {
+            res[idx] = {
+              ...res[idx],
+              deliveredAt: r.deliveredAt ?? res[idx].deliveredAt,
+              seenAt: r.seenAt ?? res[idx].seenAt,
+            };
+          } else {
+            res.push(r);
+          }
+        }
+      };
+      mergeList(opt);
+      mergeList(pendingForMsg);
+      return res;
+    },
+    []
+  );
   const executeEncryptAndSendRef = useRef<((optimisticId: string, text: string, mediaUrl?: string, mediaType?: string | null, replyToId?: string | null, customPeerId?: string) => Promise<void>) | null>(null);
 
   // â”€â”€ Pending Decrypt Queue â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1271,9 +1350,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
           const parsed = parseEditedText(cached);
           setMessages((prev) => {
             if (prev.some((m) => m.id === payload.id)) return prev;
-            const optimisticIdx = prev.map((m) => m.id).lastIndexOf(
-              prev.slice().reverse().find((m) => m.id.startsWith("optimistic-"))?.id ?? ""
-            );
+            const optimisticIdx = findMatchingOptimisticIndex(prev, payload, myId, parsed.text);
             if (optimisticIdx !== -1) {
               const updated = [...prev];
               const existingOpt = prev[optimisticIdx];
@@ -1284,7 +1361,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
                 isEdited: parsed.isEdited,
                 isDecryptionPending: false,
                 createdAt: payload.createdAt || existingOpt.createdAt,
-                receipts: payload.receipts || existingOpt.receipts || [],
+                receipts: mergeBufferedReceipts(payload.id, payload.receipts || [], existingOpt.receipts),
                 reactions: payload.reactions || existingOpt.reactions || [],
               };
               return updated;
@@ -1303,7 +1380,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
                 mediaUrl: payload.mediaUrl,
                 mediaType: payload.mediaType,
                 disappearAfterSeconds: payload.disappearAfterSeconds,
-                receipts: payload.receipts || [],
+                receipts: mergeBufferedReceipts(payload.id, payload.receipts || []),
                 reactions: payload.reactions || [],
                 replyToId: payload.replyToId ?? null,
                 replyTo: null,
@@ -1466,11 +1543,18 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               text = sentPlaintextCacheRef.current.get(payload.ciphertext)!;
               decryptedRealtime = true;
             } else {
-              // 2. Recover from pending optimistic message in state or ref
-              const optMsg = messagesRef.current
-                .slice()
-                .reverse()
-                .find((m) => m.id.startsWith("optimistic-") && (m.senderId === currentUser || !m.senderId));
+              // 2. Recover from exact recentSentPlaintexts match (by nonce/ciphertext), then FIFO optimistic message
+              const exactRecent = recentSentPlaintextsRef.current.find(
+                (r) =>
+                  (payload.nonce && r.nonce === payload.nonce) ||
+                  (payload.ciphertext && r.ciphertext === payload.ciphertext)
+              );
+              const matchedOptIdx = findMatchingOptimisticIndex(messagesRef.current, payload, currentUser);
+              const optMsg = matchedOptIdx !== -1 ? messagesRef.current[matchedOptIdx] : undefined;
+              if (exactRecent?.text) {
+                text = exactRecent.text;
+                decryptedRealtime = true;
+              } else
               if (optMsg?.text && optMsg.text !== "â³ Waiting for this message. This may take a while.") {
                 text = optMsg.text;
                 decryptedRealtime = true;
@@ -1735,18 +1819,21 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
           }
 
           if (!decryptedRealtime) {
-            console.error("âŒ [Socket] All decryption paths exhausted", { senderId, currentUser, isMyMessage: (!!senderId && !!currentUser && senderId === currentUser), cachedNonce: !!payload.nonce && sentPlaintextCacheRef.current.has(payload.nonce), keys: allPeerKeys.length });
+            const diagContext = { senderId, currentUser, isMyMessage: (!!senderId && !!currentUser && senderId === currentUser), cachedNonce: !!payload.nonce && sentPlaintextCacheRef.current.has(payload.nonce), keys: allPeerKeys.length };
             // Fallback recovery before abandoning real-time decryption:
             if (!payload.nonce && payload.ciphertext && isValidPlaintext(payload.ciphertext) && (!isValidBase64 || payload.ciphertext.includes(' '))) {
+              console.warn("⚠️ [Socket] Primary decryption skipped; recovering raw plaintext", diagContext);
               text = parseEditedText(payload.ciphertext).text;
               decryptedRealtime = true;
               console.log("✅ [Socket] Recovered raw plaintext ciphertext");
             } else if ((payload.previewText || encKeys?.previewText) && isValidPlaintext(payload.previewText || encKeys?.previewText)) {
+              console.warn("⚠️ [Socket] Primary decryption failed; recovering via previewText fallback", diagContext);
               text = payload.previewText || encKeys.previewText;
               decryptedRealtime = true;
               usedPreviewFallback = true;
               console.log("✅ [Socket] Recovered via previewText fallback");
             } else {
+              console.error("❌ [Socket] All decryption paths exhausted", diagContext);
               text = "⏳ Waiting for this message. This may take a while.";
               if (payload.id && senderId && senderId !== currentUser) {
                 requestRetryForMessage(payload.id, payload.conversationId);
@@ -1847,11 +1934,9 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               }
             }
 
-            // Look for an optimistic placeholder to replace (last optimistic msg
-            // from the same conversation that hasn't been confirmed yet)
-            const optimisticIdx = prev.map((m) => m.id).lastIndexOf(
-              prev.slice().reverse().find((m) => m.id.startsWith("optimistic-"))?.id ?? ""
-            );
+            // Look for the matching optimistic placeholder to replace (exact key -> text FIFO -> sender FIFO)
+            const parsedForMatch = parseEditedText(text);
+            const optimisticIdx = findMatchingOptimisticIndex(prev, payload, currentUser, parsedForMatch.text);
             if (optimisticIdx !== -1) {
               const updated = [...prev];
               const parsed = parseEditedText(text);
@@ -1955,9 +2040,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
             // If this is our own sent message, sender authored it: NEVER show "Waiting for this message"
             if (isSelf) {
-              const optIdx = prev.map((m) => m.id).lastIndexOf(
-                prev.slice().reverse().find((m) => m.id.startsWith("optimistic-"))?.id ?? ""
-              );
+              const optIdx = findMatchingOptimisticIndex(prev, payload, effectiveUid);
               const optCandidate =
                 optIdx !== -1 && prev[optIdx]?.text && isValidPlaintext(prev[optIdx].text)
                   ? prev[optIdx].text
@@ -2105,9 +2188,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         setMessages((prev) => {
           if (prev.some((m) => m.id === payload.id)) return prev;
 
-          const optimisticIdx = prev.map((m) => m.id).lastIndexOf(
-            prev.slice().reverse().find((m) => m.id.startsWith("optimistic-"))?.id ?? ""
-          );
+          const optimisticIdx = findMatchingOptimisticIndex(prev, payload, currentUserIdRef.current, parsed.text);
 
           if (optimisticIdx !== -1) {
             const updated = [...prev];
@@ -2122,7 +2203,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               mediaUrl: payload.mediaUrl || existingOpt.mediaUrl,
               mediaType: payload.mediaType || existingOpt.mediaType,
               disappearAfterSeconds: payload.disappearAfterSeconds ?? existingOpt.disappearAfterSeconds,
-              receipts: payload.receipts || existingOpt.receipts || [],
+              receipts: mergeBufferedReceipts(payload.id, payload.receipts || [], existingOpt.receipts),
               reactions: payload.reactions || existingOpt.reactions || [],
               replyToId: payload.replyToId ?? existingOpt.replyToId,
               replyTo: resolvedReplyTo || existingOpt.replyTo,
@@ -2142,7 +2223,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               mediaUrl: payload.mediaUrl,
               mediaType: payload.mediaType,
               disappearAfterSeconds: payload.disappearAfterSeconds,
-              receipts: payload.receipts || [],
+              receipts: mergeBufferedReceipts(payload.id, payload.receipts || []),
               reactions: payload.reactions || [],
               replyToId: payload.replyToId ?? null,
               replyTo: resolvedReplyTo,
@@ -2197,9 +2278,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         setMessages((prev) => {
           if (prev.some((m) => m.id === payload.id)) return prev;
 
-          const optimisticIdx = prev.map((m) => m.id).lastIndexOf(
-            prev.slice().reverse().find((m) => m.id.startsWith("optimistic-"))?.id ?? ""
-          );
+          const optimisticIdx = findMatchingOptimisticIndex(prev, payload, currentUserIdRef.current);
 
           const newMsg = {
             id: payload.id || Date.now().toString(),
@@ -2210,7 +2289,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             mediaUrl: payload.mediaUrl,
             mediaType: payload.mediaType || "document",
             disappearAfterSeconds: payload.disappearAfterSeconds,
-            receipts: payload.receipts || [],
+            receipts: mergeBufferedReceipts(payload.id, payload.receipts || []),
             reactions: payload.reactions || [],
             replyToId: payload.replyToId ?? null,
             replyTo: resolvedReplyTo,
@@ -2760,10 +2839,10 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         });
 
         // If not matched by real server ID (message is still an optimistic placeholder),
-        // update the latest optimistic message immediately so checkmarks update with zero lag
+        // update the oldest pending optimistic message (FIFO) so checkmarks stay aligned
         if (!matched) {
-          const optIdx = next.map((m) => m.id).lastIndexOf(
-            next.slice().reverse().find((m) => m.id.startsWith("optimistic-") && m.senderId === currentUserIdRef.current)?.id ?? ""
+          const optIdx = next.findIndex(
+            (m) => m.id.startsWith("optimistic-") && m.senderId === currentUserIdRef.current
           );
           if (optIdx !== -1) {
             const optMsg = next[optIdx];
@@ -2796,9 +2875,35 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       if (payload.status !== 'SEEN') return;
 
       // Build a map of messageId -> { seenAt, deliveredAt } from the receipt list
+      // and buffer every SEEN receipt in pendingReceiptsRef in case it arrived before
+      // the sender's optimistic message was replaced with the real server messageId.
+      const receiptList = Array.isArray(payload.receipts) ? payload.receipts : [];
       const updatedReceiptsMap = new Map(
-        payload.receipts.map((r: any) => [r.messageId, r])
+        receiptList.map((r: any) => [r.messageId, r])
       );
+
+      for (const r of receiptList) {
+        if (!r?.messageId) continue;
+        const seenAtStr = r.timestamp;
+        const deliveredAtStr = r.deliveredAt ?? seenAtStr;
+        const currentPending = pendingReceiptsRef.current.get(r.messageId) || [];
+        const pIdx = currentPending.findIndex((x) => x.userId === payload.userId);
+        if (pIdx !== -1) {
+          currentPending[pIdx] = {
+            ...currentPending[pIdx],
+            deliveredAt: deliveredAtStr ?? currentPending[pIdx].deliveredAt,
+            seenAt: seenAtStr ?? currentPending[pIdx].seenAt,
+          };
+        } else {
+          currentPending.push({
+            id: Math.random().toString(),
+            userId: payload.userId,
+            deliveredAt: deliveredAtStr,
+            seenAt: seenAtStr,
+          });
+        }
+        pendingReceiptsRef.current.set(r.messageId, currentPending);
+      }
 
       setMessages((prev) => prev.map((msg) => {
         const receiptData = updatedReceiptsMap.get(msg.id) as any;
@@ -3339,6 +3444,14 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             }
           }
 
+        // Bind nonce/ciphertext to optimisticId for exact reconciliation on socket echo
+        if (nonce) pendingOptimisticByKeyRef.current.set(nonce, optimisticId);
+        if (ciphertext) pendingOptimisticByKeyRef.current.set(ciphertext, optimisticId);
+        if (pendingOptimisticByKeyRef.current.size > 100) {
+          const firstKey = pendingOptimisticByKeyRef.current.keys().next().value;
+          if (firstKey) pendingOptimisticByKeyRef.current.delete(firstKey);
+        }
+
         // Register ciphertext and nonce directly into sent message cache and ring buffer
         if (text) {
           if (nonce) {
@@ -3354,7 +3467,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
           void storeDecryptedMessage(currentUserId, optimisticId, text);
           queueVaultSync(currentUserId);
 
-          recentSentPlaintextsRef.current.push({ text, nonce, ciphertext, timestamp: Date.now() });
+          recentSentPlaintextsRef.current.push({ text, optimisticId, nonce, ciphertext, timestamp: Date.now() });
           if (recentSentPlaintextsRef.current.length > 30) {
             recentSentPlaintextsRef.current.shift();
           }
@@ -3438,8 +3551,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         return;
       }
 
-      // Optimistic local update with a temporary ID
-      const optimisticId = `optimistic-${Date.now()}`;
+      // Optimistic local update with a unique monotonic temporary ID
+      const optimisticId = `optimistic-${Date.now()}-${++optimisticSeqRef.current}`;
       const replyToId = replyToMessage?.id || null;
       if (text) {
         sentPlaintextCacheRef.current.set(optimisticId, text);

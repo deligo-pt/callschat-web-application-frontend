@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from "react";
+import React, { useRef, useState, useEffect, useCallback } from "react";
 import { Send, Paperclip, Camera, Mic, X, Loader2, Image as ImageIcon, Smile, Video, FileText, Trash2 } from "lucide-react";
 import { useMediaCapture } from "@/hooks/useMediaCapture";
 import { cn } from "@/lib/utils";
@@ -33,6 +33,34 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
   const docInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
+  const resizeRafRef = useRef<number | null>(null);
+  const lastHeightRef = useRef<string>("");
+
+  const scheduleTextareaResize = useCallback(() => {
+    if (typeof window === "undefined") return;
+    if (resizeRafRef.current !== null) {
+      cancelAnimationFrame(resizeRafRef.current);
+    }
+    resizeRafRef.current = requestAnimationFrame(() => {
+      resizeRafRef.current = null;
+      const el = textareaRef.current;
+      if (!el) return;
+      el.style.height = "auto";
+      const nextHeight = `${Math.min(el.scrollHeight, 120)}px`;
+      if (lastHeightRef.current !== nextHeight) {
+        lastHeightRef.current = nextHeight;
+      }
+      el.style.height = nextHeight;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (resizeRafRef.current !== null) {
+        cancelAnimationFrame(resizeRafRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (replyingTo && textareaRef.current) {
@@ -77,6 +105,11 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
     onSend(inputText, selectedFile);
     setInputText("");
     setSelectedFile(null);
+    if (resizeRafRef.current !== null) {
+      cancelAnimationFrame(resizeRafRef.current);
+      resizeRafRef.current = null;
+    }
+    lastHeightRef.current = "";
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
@@ -393,8 +426,7 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
               onChange={(e) => {
                 setInputText(e.target.value);
                 onTyping?.();
-                e.target.style.height = "auto";
-                e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
+                scheduleTextareaResize();
               }}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
