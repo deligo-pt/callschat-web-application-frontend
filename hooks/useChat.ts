@@ -76,6 +76,18 @@ export interface ChatMessage {
   id: string;
   conversationId: string;
   senderId: string;
+  sender?: {
+    id?: string;
+    displayName?: string | null;
+    username?: string | null;
+    avatarUrl?: string | null;
+    isVerified?: boolean;
+    accountType?: string;
+    profile?: {
+      displayName?: string;
+      avatarUrl?: string;
+    };
+  };
   text: string;
   createdAt: string;
   mediaUrl?: string;
@@ -281,6 +293,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hasMoreMessages, setHasMoreMessages] = useState<boolean>(true);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(() => Boolean(conversationId));
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [recipientPublicKey, setRecipientPublicKey] = useState<string | null>(null);
   const [myPrivateKey, setMyPrivateKey] = useState<string | null>(null);
   const [myPublicKey, setMyPublicKey] = useState<string | null>(null);
@@ -319,8 +333,87 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
   // E2EE Resilient Retry Protocol State & Caches
   const messagesRef = useRef<ChatMessage[]>([]);
   const sentPlaintextCacheRef = useRef<Map<string, string>>(new Map());
-  const recentSentPlaintextsRef = useRef<{ text: string; nonce?: string | null; ciphertext?: string | null; timestamp: number }[]>([]);
+  const recentSentPlaintextsRef = useRef<{ text: string; optimisticId?: string; nonce?: string | null; ciphertext?: string | null; timestamp: number }[]>([]);
+  const pendingOptimisticByKeyRef = useRef<Map<string, string>>(new Map());
+  const optimisticSeqRef = useRef<number>(0);
   const retryRequestedMessagesRef = useRef<Set<string>>(new Set());
+
+  // Deterministic optimistic-to-server reconciliation (Exact nonce/ciphertext -> Text FIFO -> Sender FIFO).
+  // Prevents LIFO collisions during rapid bursts and never hijacks optimistic rows with peer messages.
+  const findMatchingOptimisticIndex = useCallback(
+    (
+      list: ChatMessage[],
+      payload: { senderId?: string; sender?: { id?: string }; nonce?: string | null; ciphertext?: string | null },
+      myUid: string,
+      resolvedText?: string | null
+    ): number => {
+      const nonceKey = payload.nonce || null;
+      const cipherKey = payload.ciphertext || null;
+      const matchedOptId =
+        (nonceKey ? pendingOptimisticByKeyRef.current.get(nonceKey) : undefined) ||
+        (cipherKey ? pendingOptimisticByKeyRef.current.get(cipherKey) : undefined) ||
+        null;
+
+      const payloadSender = payload.senderId || payload.sender?.id || "";
+      const isMine = Boolean(matchedOptId || (myUid && payloadSender === myUid));
+      if (!isMine) return -1;
+
+      if (matchedOptId) {
+        const exactIdx = list.findIndex((m) => m.id === matchedOptId);
+        if (exactIdx !== -1) {
+          if (nonceKey) pendingOptimisticByKeyRef.current.delete(nonceKey);
+          if (cipherKey) pendingOptimisticByKeyRef.current.delete(cipherKey);
+          return exactIdx;
+        }
+      }
+
+      if (resolvedText) {
+        const textFifoIdx = list.findIndex(
+          (m) =>
+            m.id.startsWith("optimistic-") &&
+            (!m.senderId || m.senderId === myUid) &&
+            m.text === resolvedText
+        );
+        if (textFifoIdx !== -1) return textFifoIdx;
+      }
+
+      return list.findIndex(
+        (m) => m.id.startsWith("optimistic-") && (!m.senderId || m.senderId === myUid)
+      );
+    },
+    []
+  );
+
+  // Merge server receipts, optimistic receipts, and buffered early DELIVERED/SEEN receipts
+  const mergeBufferedReceipts = useCallback(
+    (
+      messageId: string | undefined,
+      base: MessageReceipt[] = [],
+      opt?: MessageReceipt[]
+    ): MessageReceipt[] => {
+      const pendingForMsg = messageId ? pendingReceiptsRef.current.get(messageId) || [] : [];
+      const res: MessageReceipt[] = [...base];
+      const mergeList = (items?: MessageReceipt[]) => {
+        if (!items) return;
+        for (const r of items) {
+          const idx = res.findIndex((x) => x.userId === r.userId);
+          if (idx !== -1) {
+            res[idx] = {
+              ...res[idx],
+              deliveredAt: r.deliveredAt ?? res[idx].deliveredAt,
+              seenAt: r.seenAt ?? res[idx].seenAt,
+            };
+          } else {
+            res.push(r);
+          }
+        }
+      };
+      mergeList(opt);
+      mergeList(pendingForMsg);
+      return res;
+    },
+    []
+  );
   const executeEncryptAndSendRef = useRef<((optimisticId: string, text: string, mediaUrl?: string, mediaType?: string | null, replyToId?: string | null, customPeerId?: string) => Promise<void>) | null>(null);
 
   // â”€â”€ Pending Decrypt Queue â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -725,11 +818,15 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             return;
           }
 
-          // Check persistent cache first (by message ID, nonce, or ciphertext)
+          // For edited messages with a new nonce, NEVER trust stale byId cache alone —
+          // require a match on the updated nonce or ciphertext so edits never revert on reload.
+          const isEditedWithNewCipher = Boolean(msg.isEdited && msg.nonce);
+
+          // Check persistent cache first (by nonce/ciphertext, or message ID if unedited)
           let locallyStored =
-            (msg.id ? sentPlaintextCacheRef.current.get(msg.id) : null) ||
             (msg.nonce ? sentPlaintextCacheRef.current.get(msg.nonce) : null) ||
-            (msg.ciphertext ? sentPlaintextCacheRef.current.get(msg.ciphertext) : null);
+            (msg.ciphertext ? sentPlaintextCacheRef.current.get(msg.ciphertext) : null) ||
+            (!isEditedWithNewCipher && msg.id ? sentPlaintextCacheRef.current.get(msg.id) : null);
 
           if (locallyStored && !isValidPlaintext(locallyStored)) {
             locallyStored = null;
@@ -739,9 +836,9 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
           if (!locallyStored) {
             const existingInMemory = messagesRef.current.find(
               (m) =>
-                m.id === msg.id ||
                 (m.rawNonce && msg.nonce && m.rawNonce === msg.nonce) ||
-                (m.rawCiphertext && msg.ciphertext && m.rawCiphertext === msg.ciphertext)
+                (m.rawCiphertext && msg.ciphertext && m.rawCiphertext === msg.ciphertext) ||
+                (!isEditedWithNewCipher && m.id === msg.id)
             );
             if (existingInMemory?.text && isValidPlaintext(existingInMemory.text)) {
               locallyStored = existingInMemory.text;
@@ -750,11 +847,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
           // Check IndexedDB
           if (!locallyStored) {
-            const [byId, byNonce] = await Promise.all([
-              msg.id ? getDecryptedMessage(currentUserIdRef.current, msg.id) : Promise.resolve(null),
+            const [byNonce, byId] = await Promise.all([
               msg.nonce ? getDecryptedMessage(currentUserIdRef.current, `nonce_${msg.nonce}`) : Promise.resolve(null),
+              !isEditedWithNewCipher && msg.id ? getDecryptedMessage(currentUserIdRef.current, msg.id) : Promise.resolve(null),
             ]);
-            locallyStored = byId || byNonce;
+            locallyStored = byNonce || byId;
             if (!locallyStored && msg.ciphertext) {
               locallyStored =
                 (await getDecryptedMessage(currentUserIdRef.current, msg.ciphertext)) ||
@@ -769,16 +866,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             if (msg.ciphertext) sentPlaintextCacheRef.current.set(msg.ciphertext, locallyStored);
             return;
           }
-
-          // Fast path for sender's own message: previewText
-          if (msg.senderId === currentUserIdRef.current) {
-            const preview = msg.previewText || rawEncKeys?.previewText;
-            if (preview && isValidPlaintext(preview)) {
-              decryptedTextsMap.set(msg.id, preview);
-              sentPlaintextCacheRef.current.set(msg.id, preview);
-              void storeDecryptedMessage(currentUserIdRef.current, msg.id, preview);
-            }
-          }
+          // Note: Do NOT short-circuit to truncated 100-char previewText here;
+          // let Pass 2 decrypt the full ciphertext first, falling back to previewText only if decryption fails.
         })
       );
 
@@ -786,6 +875,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       for (const msg of sortedMessages) {
         if (decryptedTextsMap.has(msg.id)) continue;
         if (!myPrivateKeyRef.current) break;
+        if (!msg.ciphertext || !msg.ciphertext.trim()) continue;
 
         let encKeys = msg.encryptedKeys as any;
         if (typeof encKeys === "string") {
@@ -806,9 +896,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         if (msg.senderId === currentUserIdRef.current) {
           // Sender own message recovery
           let resolvedText: string | null = null;
+          const isEditedWithNewCipher = Boolean(msg.isEdited && msg.nonce);
 
-          // 1. Try decrypting selfEncryptedSessionKey using active key and historical key ring
-          if (!resolvedText && encKeys?.selfEncryptedSessionKey) {
+          // 1. Try decrypting selfEncryptedSessionKey (skip when edited with new nonce,
+          //    because backend editMessage updates ciphertext+nonce without rewriting encryptedKeys)
+          if (!resolvedText && !isEditedWithNewCipher && encKeys?.selfEncryptedSessionKey) {
             const pubCandidates = [
               encKeys.senderPublicKey,
               activeMyPubKey,
@@ -879,9 +971,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             }
           }
 
-          // 4. Sender previewText fallback
+          // 4. Sender previewText fallback (display-only; never persist truncated 100-char preview to IndexedDB)
+          let usedSenderPreviewFallback = false;
           if (!resolvedText && (msg.previewText || encKeys?.previewText)) {
             resolvedText = msg.previewText || encKeys.previewText;
+            usedSenderPreviewFallback = true;
           }
 
           if (!resolvedText) {
@@ -890,7 +984,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
           if (resolvedText) {
             decryptedTextsMap.set(msg.id, resolvedText);
-            if (isValidPlaintext(resolvedText)) {
+            if (isValidPlaintext(resolvedText) && !usedSenderPreviewFallback) {
               sentPlaintextCacheRef.current.set(msg.id, resolvedText);
               if (msg.nonce) sentPlaintextCacheRef.current.set(msg.nonce, resolvedText);
               if (msg.ciphertext) sentPlaintextCacheRef.current.set(msg.ciphertext, resolvedText);
@@ -1014,13 +1108,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             }
           }
 
-          // 5. Peer preview fallback if available (prevents lock-out or premature retry expiration)
+          // 5. Peer preview fallback if available (display-only; never persist truncated 100-char preview to IndexedDB)
           if (!decryptedTextsMap.has(msg.id)) {
             const peerPreview = msg.previewText || encKeys?.previewText;
             if (peerPreview && isValidPlaintext(peerPreview)) {
               decryptedTextsMap.set(msg.id, peerPreview);
-              sentPlaintextCacheRef.current.set(msg.id, peerPreview);
-              void storeDecryptedMessage(currentUserIdRef.current, msg.id, peerPreview);
             }
           }
         }
@@ -1060,7 +1152,12 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               : null);
           const hasValidPreview = previewFallback && isValidPlaintext(previewFallback);
 
+          const hasCiphertext = Boolean(msg.ciphertext && msg.ciphertext.trim());
+          const isEmptyUnavailable =
+            !msg.isDeleted && !msg.mediaUrl && !hasCiphertext && !hasValidMapped && !hasValidPreview;
+
           const isPlaintext =
+            hasCiphertext &&
             !looksLikeCiphertext(msg.ciphertext) &&
             (isBizChatRef.current || isTicketMessage || (!msg.nonce && !isSignalMsg));
 
@@ -1068,24 +1165,40 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             !isMyMsg &&
             !hasValidMapped &&
             !hasValidPreview &&
-            !!msg.ciphertext &&
+            hasCiphertext &&
             !isPlaintext;
 
           const text =
             (hasValidMapped ? mappedText : null) ??
             (hasValidPreview ? previewFallback : null) ??
-            (msg.ciphertext
+            (hasCiphertext
               ? isPlaintext
-                ? parseEditedText(msg.ciphertext).text
+                ? parseEditedText(msg.ciphertext!).text
                 : isMyMsg
                   ? "🔒 Message sent before key update"
                   : "⏳ Waiting for this message. This may take a while."
-              : "");
+              : isEmptyUnavailable
+                ? "🔒 Message unavailable (empty payload)"
+                : "");
 
           return {
             id: msg.id,
             conversationId: msg.conversationId,
             senderId: msg.senderId,
+            sender: msg.sender
+              ? {
+                  id: msg.sender.id,
+                  displayName: msg.sender.displayName ?? null,
+                  username: msg.sender.username ?? null,
+                  avatarUrl: msg.sender.avatarUrl ?? null,
+                  isVerified: Boolean(msg.sender.isVerified),
+                  accountType: msg.sender.accountType,
+                  profile: msg.sender.profile ?? {
+                    displayName: msg.sender.displayName ?? undefined,
+                    avatarUrl: msg.sender.avatarUrl ?? undefined,
+                  },
+                }
+              : undefined,
             text: text,
             isEdited: msg.isEdited ?? false,
             createdAt: msg.createdAt,
@@ -1129,6 +1242,12 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     [requestRetryForMessage]
   );
 
+  // Reset history loading state when switching conversations
+  useEffect(() => {
+    setIsLoadingHistory(Boolean(conversationId));
+    setHistoryError(null);
+  }, [conversationId]);
+
   // ── Load Initial Message History ──────────────────────────────────────────
   // Gated on keysReady (from E2EEContext) so we never attempt to decrypt history
   // before E2EEProvider has finished initialising keys — prevents partial-state
@@ -1136,9 +1255,18 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
   useEffect(() => {
     if (!conversationId || !keysReady || !myPrivateKey || !currentUserId) return;
 
+    let cancelled = false;
+
     const loadHistory = async () => {
+      if (messagesRef.current.length === 0) {
+        setIsLoadingHistory(true);
+      }
+      setHistoryError(null);
+
       try {
         const historyRes = await chatService.fetchHistory(conversationId, undefined, 30);
+        if (cancelled) return;
+
         if (historyRes?.success && historyRes?.data) {
           const rawMessages = Array.isArray(historyRes.data)
             ? historyRes.data
@@ -1152,6 +1280,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             }
 
             const decryptedHistory = await decryptMessagesBatch(rawMessages);
+            if (cancelled) return;
             setMessages(decryptedHistory);
 
             // Proactively acknowledge delivery for any messages not yet marked as delivered
@@ -1173,13 +1302,28 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             }
           }
         }
-      } catch (err) {
+      } catch (err: any) {
+        if (cancelled) return;
+        const status = err?.response?.status;
+        if (status === 403 || status === 404) {
+          setHistoryError("This conversation is unavailable or you do not have access.");
+        } else {
+          setHistoryError("Unable to load message history. Please try again.");
+        }
         console.error("Failed to load history", err);
+      } finally {
+        if (!cancelled) {
+          setIsLoadingHistory(false);
+        }
       }
     };
 
     loadHistory();
-  }, [conversationId, myPrivateKey, myPublicKey, currentUserId, activePeerId, keysReady, keysRestoredVersion, decryptMessagesBatch, socket, isConnected]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, myPrivateKey, myPublicKey, currentUserId, keysReady, keysRestoredVersion, decryptMessagesBatch, socket, isConnected]);
 
   // ── Load More Messages (Infinite Reverse Pagination) ──────────────────────
   const loadMoreMessages = useCallback(async () => {
@@ -1279,9 +1423,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
           const parsed = parseEditedText(cached);
           setMessages((prev) => {
             if (prev.some((m) => m.id === payload.id)) return prev;
-            const optimisticIdx = prev.map((m) => m.id).lastIndexOf(
-              prev.slice().reverse().find((m) => m.id.startsWith("optimistic-"))?.id ?? ""
-            );
+            const optimisticIdx = findMatchingOptimisticIndex(prev, payload, myId, parsed.text);
             if (optimisticIdx !== -1) {
               const updated = [...prev];
               const existingOpt = prev[optimisticIdx];
@@ -1292,7 +1434,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
                 isEdited: parsed.isEdited,
                 isDecryptionPending: false,
                 createdAt: payload.createdAt || existingOpt.createdAt,
-                receipts: payload.receipts || existingOpt.receipts || [],
+                receipts: mergeBufferedReceipts(payload.id, payload.receipts || [], existingOpt.receipts),
                 reactions: payload.reactions || existingOpt.reactions || [],
               };
               return updated;
@@ -1311,7 +1453,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
                 mediaUrl: payload.mediaUrl,
                 mediaType: payload.mediaType,
                 disappearAfterSeconds: payload.disappearAfterSeconds,
-                receipts: payload.receipts || [],
+                receipts: mergeBufferedReceipts(payload.id, payload.receipts || []),
                 reactions: payload.reactions || [],
                 replyToId: payload.replyToId ?? null,
                 replyTo: null,
@@ -1460,6 +1602,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
           let text = "";
           let decryptedRealtime = false;
+          let usedPreviewFallback = false;
 
           if (isMyMessage) {
             // 1. Recover our own sent message from local memory cache
@@ -1473,11 +1616,18 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               text = sentPlaintextCacheRef.current.get(payload.ciphertext)!;
               decryptedRealtime = true;
             } else {
-              // 2. Recover from pending optimistic message in state or ref
-              const optMsg = messagesRef.current
-                .slice()
-                .reverse()
-                .find((m) => m.id.startsWith("optimistic-") && (m.senderId === currentUser || !m.senderId));
+              // 2. Recover from exact recentSentPlaintexts match (by nonce/ciphertext), then FIFO optimistic message
+              const exactRecent = recentSentPlaintextsRef.current.find(
+                (r) =>
+                  (payload.nonce && r.nonce === payload.nonce) ||
+                  (payload.ciphertext && r.ciphertext === payload.ciphertext)
+              );
+              const matchedOptIdx = findMatchingOptimisticIndex(messagesRef.current, payload, currentUser);
+              const optMsg = matchedOptIdx !== -1 ? messagesRef.current[matchedOptIdx] : undefined;
+              if (exactRecent?.text) {
+                text = exactRecent.text;
+                decryptedRealtime = true;
+              } else
               if (optMsg?.text && optMsg.text !== "â³ Waiting for this message. This may take a while.") {
                 text = optMsg.text;
                 decryptedRealtime = true;
@@ -1494,16 +1644,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               }
             }
 
-            // 3. Prioritize previewText from payload or encKeys for sender's own message (0ms instant recovery)
-            if (!decryptedRealtime && (payload.previewText || encKeys?.previewText)) {
-              const preview = payload.previewText || encKeys.previewText;
-              if (isValidPlaintext(preview)) {
-                text = preview;
-                decryptedRealtime = true;
-              }
-            }
-
-            // 4. Check IndexedDB persistent store for nonce, ID, or ciphertext (fallback)
+            // 3. Check IndexedDB persistent store for nonce, ID, or ciphertext before falling back to previewText
             if (!decryptedRealtime) {
               let stored =
                 (payload.id ? sentPlaintextCacheRef.current.get(payload.id) : null) ||
@@ -1596,10 +1737,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               }
             }
 
-            // 6. Preview text fallback for self-message (instant recovery)
+            // 6. Preview text fallback for self-message (display-only; never persist truncated preview)
             if (!decryptedRealtime && (payload.previewText || encKeys?.previewText)) {
               text = payload.previewText || encKeys.previewText;
               decryptedRealtime = true;
+              usedPreviewFallback = true;
             }
           } else {
             // Message sent by peer: Libsignal (Double Ratchet), Multi-Device, X3DH receiver, or pairwise fallback
@@ -1750,17 +1892,21 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
           }
 
           if (!decryptedRealtime) {
-            console.error("âŒ [Socket] All decryption paths exhausted", { senderId, currentUser, isMyMessage: (!!senderId && !!currentUser && senderId === currentUser), cachedNonce: !!payload.nonce && sentPlaintextCacheRef.current.has(payload.nonce), keys: allPeerKeys.length });
+            const diagContext = { senderId, currentUser, isMyMessage: (!!senderId && !!currentUser && senderId === currentUser), cachedNonce: !!payload.nonce && sentPlaintextCacheRef.current.has(payload.nonce), keys: allPeerKeys.length };
             // Fallback recovery before abandoning real-time decryption:
             if (!payload.nonce && payload.ciphertext && isValidPlaintext(payload.ciphertext) && (!isValidBase64 || payload.ciphertext.includes(' '))) {
+              console.warn("⚠️ [Socket] Primary decryption skipped; recovering raw plaintext", diagContext);
               text = parseEditedText(payload.ciphertext).text;
               decryptedRealtime = true;
               console.log("✅ [Socket] Recovered raw plaintext ciphertext");
             } else if ((payload.previewText || encKeys?.previewText) && isValidPlaintext(payload.previewText || encKeys?.previewText)) {
+              console.warn("⚠️ [Socket] Primary decryption failed; recovering via previewText fallback", diagContext);
               text = payload.previewText || encKeys.previewText;
               decryptedRealtime = true;
+              usedPreviewFallback = true;
               console.log("✅ [Socket] Recovered via previewText fallback");
             } else {
+              console.error("❌ [Socket] All decryption paths exhausted", diagContext);
               text = "⏳ Waiting for this message. This may take a while.";
               if (payload.id && senderId && senderId !== currentUser) {
                 requestRetryForMessage(payload.id, payload.conversationId);
@@ -1770,8 +1916,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
           console.log("âœ… [Socket] Decrypted message:", text);
 
-          // Cache message in volatile memory and durable IndexedDB
-          if (text && isValidPlaintext(text)) {
+          // Cache message in volatile memory and durable IndexedDB (skip when only truncated previewText was used)
+          if (text && isValidPlaintext(text) && !usedPreviewFallback) {
             if (payload.id) {
               sentPlaintextCacheRef.current.set(payload.id, text);
               void storeDecryptedMessage(currentUserIdRef.current, payload.id, text);
@@ -1861,11 +2007,9 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               }
             }
 
-            // Look for an optimistic placeholder to replace (last optimistic msg
-            // from the same conversation that hasn't been confirmed yet)
-            const optimisticIdx = prev.map((m) => m.id).lastIndexOf(
-              prev.slice().reverse().find((m) => m.id.startsWith("optimistic-"))?.id ?? ""
-            );
+            // Look for the matching optimistic placeholder to replace (exact key -> text FIFO -> sender FIFO)
+            const parsedForMatch = parseEditedText(text);
+            const optimisticIdx = findMatchingOptimisticIndex(prev, payload, currentUser, parsedForMatch.text);
             if (optimisticIdx !== -1) {
               const updated = [...prev];
               const parsed = parseEditedText(text);
@@ -1969,9 +2113,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
             // If this is our own sent message, sender authored it: NEVER show "Waiting for this message"
             if (isSelf) {
-              const optIdx = prev.map((m) => m.id).lastIndexOf(
-                prev.slice().reverse().find((m) => m.id.startsWith("optimistic-"))?.id ?? ""
-              );
+              const optIdx = findMatchingOptimisticIndex(prev, payload, effectiveUid);
               const optCandidate =
                 optIdx !== -1 && prev[optIdx]?.text && isValidPlaintext(prev[optIdx].text)
                   ? prev[optIdx].text
@@ -2119,9 +2261,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         setMessages((prev) => {
           if (prev.some((m) => m.id === payload.id)) return prev;
 
-          const optimisticIdx = prev.map((m) => m.id).lastIndexOf(
-            prev.slice().reverse().find((m) => m.id.startsWith("optimistic-"))?.id ?? ""
-          );
+          const optimisticIdx = findMatchingOptimisticIndex(prev, payload, currentUserIdRef.current, parsed.text);
 
           if (optimisticIdx !== -1) {
             const updated = [...prev];
@@ -2136,7 +2276,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               mediaUrl: payload.mediaUrl || existingOpt.mediaUrl,
               mediaType: payload.mediaType || existingOpt.mediaType,
               disappearAfterSeconds: payload.disappearAfterSeconds ?? existingOpt.disappearAfterSeconds,
-              receipts: payload.receipts || existingOpt.receipts || [],
+              receipts: mergeBufferedReceipts(payload.id, payload.receipts || [], existingOpt.receipts),
               reactions: payload.reactions || existingOpt.reactions || [],
               replyToId: payload.replyToId ?? existingOpt.replyToId,
               replyTo: resolvedReplyTo || existingOpt.replyTo,
@@ -2156,7 +2296,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               mediaUrl: payload.mediaUrl,
               mediaType: payload.mediaType,
               disappearAfterSeconds: payload.disappearAfterSeconds,
-              receipts: payload.receipts || [],
+              receipts: mergeBufferedReceipts(payload.id, payload.receipts || []),
               reactions: payload.reactions || [],
               replyToId: payload.replyToId ?? null,
               replyTo: resolvedReplyTo,
@@ -2211,9 +2351,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         setMessages((prev) => {
           if (prev.some((m) => m.id === payload.id)) return prev;
 
-          const optimisticIdx = prev.map((m) => m.id).lastIndexOf(
-            prev.slice().reverse().find((m) => m.id.startsWith("optimistic-"))?.id ?? ""
-          );
+          const optimisticIdx = findMatchingOptimisticIndex(prev, payload, currentUserIdRef.current);
 
           const newMsg = {
             id: payload.id || Date.now().toString(),
@@ -2224,7 +2362,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             mediaUrl: payload.mediaUrl,
             mediaType: payload.mediaType || "document",
             disappearAfterSeconds: payload.disappearAfterSeconds,
-            receipts: payload.receipts || [],
+            receipts: mergeBufferedReceipts(payload.id, payload.receipts || []),
             reactions: payload.reactions || [],
             replyToId: payload.replyToId ?? null,
             replyTo: resolvedReplyTo,
@@ -2298,13 +2436,18 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       userId: string;
       deviceId: string;
       registrationId?: string;
-      publicKey: string;
+      publicKey?: string;
+      type?: "identity" | "prekeys";
     }) => {
-      console.log("ðŸ”‘ [Socket] Received e2ee:peer_key_updated:", payload);
+      if (!payload || payload.type === "prekeys" || !payload.publicKey) return;
+      const nextPublicKey = payload.publicKey;
       if (activePeerIdRef.current === payload.userId) {
         const previousKey = recipientPublicKeyRef.current;
-        recipientPublicKeyRef.current = payload.publicKey;
-        setRecipientPublicKey(payload.publicKey);
+        if (previousKey && previousKey === nextPublicKey) {
+          return;
+        }
+        recipientPublicKeyRef.current = nextPublicKey;
+        setRecipientPublicKey(nextPublicKey);
         if (payload.registrationId) {
           recipientRegistrationIdRef.current = payload.registrationId;
         }
@@ -2354,7 +2497,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
                   const dec = await decryptMessage(
                     m.rawCiphertext!,
                     m.rawNonce!,
-                    payload.publicKey,
+                    nextPublicKey,
                     privKey
                   );
                   if (dec) {
@@ -2677,24 +2820,83 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     const handleMessageEdited = async (payload: any) => {
       if (payload.conversationId !== conversationId) return;
       const privKey = myPrivateKeyRef.current;
-      const pubKey = recipientPublicKeyRef.current;
       const isBiz = isBizChatRef.current;
-      const noPeer = !activePeerIdRef.current;
+      const peerId = activePeerIdRef.current || (payload.senderId !== currentUserIdRef.current ? payload.senderId : "");
+      const noPeer = !peerId;
       let text = payload.ciphertext || "";
-      if (!isBiz && !noPeer && payload.ciphertext && payload.nonce && privKey && pubKey) {
-        try {
-          text = await decryptMessage(payload.ciphertext, payload.nonce, pubKey, privKey);
-        } catch {
+      let decrypted = false;
+
+      if (!isBiz && !noPeer && payload.ciphertext && payload.nonce && privKey) {
+        const keyCandidates: string[] = [];
+        if (recipientPublicKeyRef.current) keyCandidates.push(recipientPublicKeyRef.current);
+        if (myPublicKeyRef.current && !keyCandidates.includes(myPublicKeyRef.current)) {
+          keyCandidates.push(myPublicKeyRef.current);
+        }
+
+        for (const k of keyCandidates) {
           try {
-            if (myPublicKeyRef.current) {
-              text = await decryptMessage(payload.ciphertext, payload.nonce, myPublicKeyRef.current, privKey);
+            text = await decryptMessage(payload.ciphertext, payload.nonce, k, privKey);
+            decrypted = true;
+            break;
+          } catch {}
+        }
+
+        // On-demand key fetch fallback if cached peer key was absent or rotated
+        if (!decrypted && peerId) {
+          try {
+            const res = await chatService.fetchRecipientKey(peerId);
+            const fetchedKeys: string[] = Array.isArray(res?.data)
+              ? res.data.map((d: { publicKey: string }) => d.publicKey).filter(Boolean)
+              : res?.data?.publicKey
+              ? [res.data.publicKey]
+              : [];
+            for (const k of fetchedKeys) {
+              if (keyCandidates.includes(k)) continue;
+              try {
+                text = await decryptMessage(payload.ciphertext, payload.nonce, k, privKey);
+                decrypted = true;
+                break;
+              } catch {}
             }
           } catch {}
         }
+      } else if (!payload.nonce && payload.ciphertext) {
+        decrypted = true;
       }
+
       const parsed = parseEditedText(text);
+      const finalText = parsed.text;
+      const myUid = currentUserIdRef.current;
+
+      // Persist updated edited plaintext to memory & IndexedDB so reload never reverts
+      if (decrypted && finalText && isValidPlaintext(finalText) && myUid) {
+        if (payload.id) {
+          sentPlaintextCacheRef.current.set(payload.id, finalText);
+          void storeDecryptedMessage(myUid, payload.id, finalText);
+        }
+        if (payload.nonce) {
+          sentPlaintextCacheRef.current.set(payload.nonce, finalText);
+          void storeDecryptedMessage(myUid, `nonce_${payload.nonce}`, finalText);
+        }
+        if (payload.ciphertext) {
+          sentPlaintextCacheRef.current.set(payload.ciphertext, finalText);
+          void storeDecryptedMessage(myUid, payload.ciphertext, finalText);
+          void storeDecryptedMessage(myUid, `cipher_${payload.ciphertext}`, finalText);
+        }
+      }
+
       setMessages((prev) =>
-        prev.map((m) => (m.id === payload.id ? { ...m, text: parsed.text, isEdited: parsed.isEdited } : m))
+        prev.map((m) =>
+          m.id === payload.id
+            ? {
+                ...m,
+                text: decrypted ? finalText : m.text,
+                isEdited: true,
+                rawCiphertext: payload.ciphertext ?? m.rawCiphertext,
+                rawNonce: payload.nonce ?? m.rawNonce,
+              }
+            : m
+        )
       );
     };
 
@@ -2774,10 +2976,10 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         });
 
         // If not matched by real server ID (message is still an optimistic placeholder),
-        // update the latest optimistic message immediately so checkmarks update with zero lag
+        // update the oldest pending optimistic message (FIFO) so checkmarks stay aligned
         if (!matched) {
-          const optIdx = next.map((m) => m.id).lastIndexOf(
-            next.slice().reverse().find((m) => m.id.startsWith("optimistic-") && m.senderId === currentUserIdRef.current)?.id ?? ""
+          const optIdx = next.findIndex(
+            (m) => m.id.startsWith("optimistic-") && m.senderId === currentUserIdRef.current
           );
           if (optIdx !== -1) {
             const optMsg = next[optIdx];
@@ -2810,9 +3012,35 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       if (payload.status !== 'SEEN') return;
 
       // Build a map of messageId -> { seenAt, deliveredAt } from the receipt list
+      // and buffer every SEEN receipt in pendingReceiptsRef in case it arrived before
+      // the sender's optimistic message was replaced with the real server messageId.
+      const receiptList = Array.isArray(payload.receipts) ? payload.receipts : [];
       const updatedReceiptsMap = new Map(
-        payload.receipts.map((r: any) => [r.messageId, r])
+        receiptList.map((r: any) => [r.messageId, r])
       );
+
+      for (const r of receiptList) {
+        if (!r?.messageId) continue;
+        const seenAtStr = r.timestamp;
+        const deliveredAtStr = r.deliveredAt ?? seenAtStr;
+        const currentPending = pendingReceiptsRef.current.get(r.messageId) || [];
+        const pIdx = currentPending.findIndex((x) => x.userId === payload.userId);
+        if (pIdx !== -1) {
+          currentPending[pIdx] = {
+            ...currentPending[pIdx],
+            deliveredAt: deliveredAtStr ?? currentPending[pIdx].deliveredAt,
+            seenAt: seenAtStr ?? currentPending[pIdx].seenAt,
+          };
+        } else {
+          currentPending.push({
+            id: Math.random().toString(),
+            userId: payload.userId,
+            deliveredAt: deliveredAtStr,
+            seenAt: seenAtStr,
+          });
+        }
+        pendingReceiptsRef.current.set(r.messageId, currentPending);
+      }
 
       setMessages((prev) => prev.map((msg) => {
         const receiptData = updatedReceiptsMap.get(msg.id) as any;
@@ -3353,6 +3581,14 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             }
           }
 
+        // Bind nonce/ciphertext to optimisticId for exact reconciliation on socket echo
+        if (nonce) pendingOptimisticByKeyRef.current.set(nonce, optimisticId);
+        if (ciphertext) pendingOptimisticByKeyRef.current.set(ciphertext, optimisticId);
+        if (pendingOptimisticByKeyRef.current.size > 100) {
+          const firstKey = pendingOptimisticByKeyRef.current.keys().next().value;
+          if (firstKey) pendingOptimisticByKeyRef.current.delete(firstKey);
+        }
+
         // Register ciphertext and nonce directly into sent message cache and ring buffer
         if (text) {
           if (nonce) {
@@ -3368,7 +3604,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
           void storeDecryptedMessage(currentUserId, optimisticId, text);
           queueVaultSync(currentUserId);
 
-          recentSentPlaintextsRef.current.push({ text, nonce, ciphertext, timestamp: Date.now() });
+          recentSentPlaintextsRef.current.push({ text, optimisticId, nonce, ciphertext, timestamp: Date.now() });
           if (recentSentPlaintextsRef.current.length > 30) {
             recentSentPlaintextsRef.current.shift();
           }
@@ -3452,8 +3688,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         return;
       }
 
-      // Optimistic local update with a temporary ID
-      const optimisticId = `optimistic-${Date.now()}`;
+      // Optimistic local update with a unique monotonic temporary ID
+      const optimisticId = `optimistic-${Date.now()}-${++optimisticSeqRef.current}`;
       const replyToId = replyToMessage?.id || null;
       if (text) {
         sentPlaintextCacheRef.current.set(optimisticId, text);
@@ -3560,7 +3796,10 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
   const editMessage = useCallback(
     async (messageId: string, newText: string) => {
-      if (!socket || !isConnected || !conversationId) return;
+      if (!socket || !isConnected || !conversationId) {
+        toast.error("Cannot edit message while disconnected.");
+        return;
+      }
       const formattedText = `__EDITED__:${newText}`;
       const targetPeerId =
         activePeerIdRef.current ||
@@ -3569,22 +3808,73 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         "";
       const isValidPeer = Boolean(targetPeerId && targetPeerId !== "null" && targetPeerId !== "undefined");
       const effectiveSkipEncryption = !isValidPeer || isBizChatRef.current;
-      let ciphertext, nonce;
+      let ciphertext: string;
+      let nonce: string | null;
+
       if (effectiveSkipEncryption) {
         ciphertext = formattedText;
         nonce = null;
       } else {
-        if (!myPrivateKey || !recipientPublicKey) return;
-        const encrypted = await encryptMessage(formattedText, recipientPublicKey, myPrivateKey);
+        const privKey = myPrivateKeyRef.current || myPrivateKey;
+        let peerPubKey = recipientPublicKeyRef.current || recipientPublicKey;
+
+        // Fetch peer public key on demand if state/ref hasn't resolved yet
+        if (!peerPubKey && targetPeerId) {
+          try {
+            const res = await chatService.fetchRecipientKey(targetPeerId);
+            const fetchedKey = Array.isArray(res?.data)
+              ? res.data[0]?.publicKey
+              : res?.data?.publicKey;
+            if (fetchedKey) {
+              peerPubKey = fetchedKey;
+              recipientPublicKeyRef.current = fetchedKey;
+              setRecipientPublicKey(fetchedKey);
+            }
+          } catch {}
+        }
+
+        if (!privKey || !peerPubKey) {
+          toast.error("Cannot edit message: encryption keys are still loading. Please try again.");
+          return;
+        }
+        const encrypted = await encryptMessage(formattedText, peerPubKey, privKey);
         ciphertext = encrypted.ciphertext;
         nonce = encrypted.nonce;
       }
+
       socket.emit("chat:edit_message", { messageId, conversationId, ciphertext, nonce });
+
+      // Persist edited plaintext to memory & IndexedDB immediately so reloads never revert
+      const myUid = currentUserIdRef.current || currentUserId;
+      if (myUid && newText) {
+        sentPlaintextCacheRef.current.set(messageId, newText);
+        void storeDecryptedMessage(myUid, messageId, newText);
+        if (nonce) {
+          sentPlaintextCacheRef.current.set(nonce, newText);
+          void storeDecryptedMessage(myUid, `nonce_${nonce}`, newText);
+        }
+        if (ciphertext) {
+          sentPlaintextCacheRef.current.set(ciphertext, newText);
+          void storeDecryptedMessage(myUid, ciphertext, newText);
+          void storeDecryptedMessage(myUid, `cipher_${ciphertext}`, newText);
+        }
+      }
+
       setMessages((prev) =>
-        prev.map((m) => (m.id === messageId ? { ...m, text: newText, isEdited: true } : m))
+        prev.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                text: newText,
+                isEdited: true,
+                rawCiphertext: ciphertext,
+                rawNonce: nonce,
+              }
+            : m
+        )
       );
     },
-    [socket, isConnected, conversationId, myPrivateKey, recipientPublicKey, activePeerId]
+    [socket, isConnected, conversationId, myPrivateKey, recipientPublicKey, activePeerId, currentUserId]
   );
 
   // Sub-hooks: pinned messages
@@ -3650,6 +3940,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     loadMoreMessages,
     hasMoreMessages,
     isLoadingMore,
+    isLoadingHistory,
+    historyError,
     // UI considers the chat ready as long as we have our own keys and a valid connection
     isReady: !!(myPrivateKey && isConnected && conversationId),
   };

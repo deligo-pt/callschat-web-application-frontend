@@ -167,8 +167,12 @@ function DashboardNavContent({ children }: { children: React.ReactNode }) {
 
 
 
+  const isActiveThreadRoute =
+    /^\/(?:business\/)?chats\/(?!favorites(?:\/|$))[^/]+/.test(pathname) ||
+    /^\/groups\/[^/]+/.test(pathname);
+
   return (
-    <div className="flex h-screen w-full bg-[#F8FAFC] dark:bg-[#0C1317] overflow-hidden">
+    <div className="flex flex-col md:flex-row h-[100dvh] w-full bg-[#F8FAFC] dark:bg-[#0C1317] overflow-hidden">
       {/* Persistent Left Sidebar - Desktop First */}
       <nav className="hidden md:flex h-full w-[88px] flex-col items-center border-r border-[#E6EAFA] dark:border-[#222D34] bg-white dark:bg-[#111B21] py-6 shadow-sm z-20">
         {isBusiness && (
@@ -274,74 +278,76 @@ function DashboardNavContent({ children }: { children: React.ReactNode }) {
       </nav>
 
       {/* Main Content Area */}
-      <main className="flex flex-1 h-full overflow-hidden relative">
+      <main className="flex flex-1 min-h-0 min-w-0 w-full overflow-hidden relative">
         {children}
       </main>
 
-      {/* Mobile Bottom Navigation Bar (Hidden on Desktop) */}
-      <nav className="absolute bottom-0 left-0 flex w-full items-center justify-between overflow-x-auto scrollbar-hide bg-white/95 dark:bg-[#111B21]/95 backdrop-blur-md px-4 pb-6 pt-3 shadow-[0_-10px_30px_rgba(0,0,0,0.05)] border-t border-[#F4F6FC] dark:border-[#222D34] md:hidden z-20 gap-4">
-        {!isBusiness && (
-          <div className="flex flex-col items-center gap-1 shrink-0">
-            <WorkspaceSwitcher compact={true} className="h-9 w-9" />
-            <span className="text-[9px] font-bold text-[#8F95B2] dark:text-[#8696A0]">Mode</span>
-          </div>
-        )}
-        {navItems.map((item) => {
-          const isActive = pathname.startsWith(item.href);
-          const Icon = item.icon;
-          const isMessagesTab = item.href === "/chats" || item.href === "/business/chats";
-          const showBadge = isMessagesTab && totalUnreadMessages > 0;
-          
-          return (
-            <Link key={item.name} href={item.href} className="flex flex-col items-center gap-1.5 shrink-0 min-w-[50px]">
-              <div className={cn(
-                "flex h-9 w-9 items-center justify-center rounded-[12px] transition-colors relative",
-                isActive 
-                  ? "bg-[#EEF2FF] text-[#2563EB] dark:bg-[#2563EB]/25 dark:text-[#38BDF8]" 
-                  : "text-[#64748B] dark:text-[#94A3B8]"
-              )}>
-                <Icon 
-                  className="h-5 w-5" 
-                  strokeWidth={isActive ? 2.3 : 1.8} 
-                />
-                {showBadge && (
-                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#25D366] px-0.5 text-[9px] font-bold text-white shadow-xs border border-white dark:border-[#111B21]">
-                    {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
-                  </span>
-                )}
-                {item.href === "/live" && (
-                  <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-rose-500 ring-1 ring-white dark:ring-[#111B21] animate-pulse" />
-                )}
-              </div>
-              <span className={cn(
-                "text-[10px] font-semibold", 
-                isActive ? "text-[#2563EB] dark:text-[#38BDF8] font-bold" : "text-[#64748B] dark:text-[#94A3B8]"
-              )}>
-                {item.name}
-              </span>
-            </Link>
-          );
-        })}
-        <Link href="/profile" className="flex flex-col items-center gap-1.5 shrink-0 min-w-[50px]">
-          <div className={cn(
-            "flex h-9 w-9 items-center justify-center rounded-[12px] transition-colors",
-            pathname.startsWith("/profile") 
-              ? "bg-[#EEF2FF] text-[#2563EB] dark:bg-[#2563EB]/25 dark:text-[#38BDF8]" 
-              : "text-[#64748B] dark:text-[#94A3B8]"
-          )}>
-            <UserCircle2 
-              className="h-5 w-5" 
-              strokeWidth={pathname.startsWith("/profile") ? 2.3 : 1.8} 
-            />
-          </div>
-          <span className={cn(
-            "text-[10px] font-semibold", 
-            pathname.startsWith("/profile") ? "text-[#2563EB] dark:text-[#38BDF8] font-bold" : "text-[#64748B] dark:text-[#94A3B8]"
-          )}>
-            {tNav("profile")}
-          </span>
-        </Link>
-      </nav>
+      {/* Mobile Bottom Navigation Bar (Hidden on Desktop and inside active chat/group threads) */}
+      {!isActiveThreadRoute && (
+        <nav className="relative shrink-0 flex w-full items-center justify-around bg-white/95 dark:bg-[#111B21]/95 backdrop-blur-md px-1.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(0,0,0,0.05)] border-t border-[#F4F6FC] dark:border-[#222D34] md:hidden z-20 gap-0.5">
+          {!isBusiness && (
+            <div className="flex flex-1 min-w-0 flex-col items-center gap-1">
+              <WorkspaceSwitcher compact={true} className="h-8 w-8" />
+              <span className="text-[9px] font-bold text-[#8F95B2] dark:text-[#8696A0] truncate max-w-full">Mode</span>
+            </div>
+          )}
+          {navItems.map((item) => {
+            const isActive = pathname.startsWith(item.href);
+            const Icon = item.icon;
+            const isMessagesTab = item.href === "/chats" || item.href === "/business/chats";
+            const showBadge = isMessagesTab && totalUnreadMessages > 0;
+            
+            return (
+              <Link key={item.name} href={item.href} className="flex flex-1 min-w-0 flex-col items-center gap-1">
+                <div className={cn(
+                  "flex h-8 w-8 items-center justify-center rounded-[10px] transition-colors relative",
+                  isActive 
+                    ? "bg-[#EEF2FF] text-[#2563EB] dark:bg-[#2563EB]/25 dark:text-[#38BDF8]" 
+                    : "text-[#64748B] dark:text-[#94A3B8]"
+                )}>
+                  <Icon 
+                    className="h-[18px] w-[18px]" 
+                    strokeWidth={isActive ? 2.3 : 1.8} 
+                  />
+                  {showBadge && (
+                    <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#25D366] px-0.5 text-[9px] font-bold text-white shadow-xs border border-white dark:border-[#111B21]">
+                      {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
+                    </span>
+                  )}
+                  {item.href === "/live" && (
+                    <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-rose-500 ring-1 ring-white dark:ring-[#111B21] animate-pulse" />
+                  )}
+                </div>
+                <span className={cn(
+                  "text-[9.5px] font-semibold truncate max-w-full px-0.5", 
+                  isActive ? "text-[#2563EB] dark:text-[#38BDF8] font-bold" : "text-[#64748B] dark:text-[#94A3B8]"
+                )}>
+                  {item.name}
+                </span>
+              </Link>
+            );
+          })}
+          <Link href="/profile" className="flex flex-1 min-w-0 flex-col items-center gap-1">
+            <div className={cn(
+              "flex h-8 w-8 items-center justify-center rounded-[10px] transition-colors",
+              pathname.startsWith("/profile") 
+                ? "bg-[#EEF2FF] text-[#2563EB] dark:bg-[#2563EB]/25 dark:text-[#38BDF8]" 
+                : "text-[#64748B] dark:text-[#94A3B8]"
+            )}>
+              <UserCircle2 
+                className="h-[18px] w-[18px]" 
+                strokeWidth={pathname.startsWith("/profile") ? 2.3 : 1.8} 
+              />
+            </div>
+            <span className={cn(
+              "text-[9.5px] font-semibold truncate max-w-full px-0.5", 
+              pathname.startsWith("/profile") ? "text-[#2563EB] dark:text-[#38BDF8] font-bold" : "text-[#64748B] dark:text-[#94A3B8]"
+            )}>
+              {tNav("profile")}
+            </span>
+          </Link>
+        </nav>
+      )}
       
       {user && <PendingInvitesModal />}
     </div>

@@ -121,6 +121,59 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
   useEffect(() => { currentUserIdRef.current = currentUserId; }, [currentUserId]);
   const pathnameRef = React.useRef(pathname);
   useEffect(() => { pathnameRef.current = pathname; }, [pathname]);
+  const getContactRef = React.useRef(getContact);
+  useEffect(() => { getContactRef.current = getContact; }, [getContact]);
+  const isUserOnlineRef = React.useRef(isUserOnline);
+  useEffect(() => { isUserOnlineRef.current = isUserOnline; }, [isUserOnline]);
+
+  // Helpers to persist incoming 1:1 threads omitted by GET /conversations (e.g. PERSONAL <-> BUSINESS split)
+  // Auto-prunes as soon as the backend returns the conversation in GET /conversations.
+  const getUnlistedStorageKey = (uid: string) => `callschat_unlisted_convs_${uid}`;
+
+  const loadUnlistedConversations = useCallback((uid: string): Conversation[] => {
+    if (typeof window === "undefined" || !uid) return [];
+    try {
+      const raw = sessionStorage.getItem(getUnlistedStorageKey(uid));
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as Conversation[]) : [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const saveUnlistedConversation = useCallback((uid: string, conv: Conversation) => {
+    if (typeof window === "undefined" || !uid || !conv.id) return;
+    try {
+      const existing = loadUnlistedConversations(uid);
+      const filtered = existing.filter((c) => c.id !== conv.id);
+      const next = [conv, ...filtered].slice(0, 30);
+      sessionStorage.setItem(getUnlistedStorageKey(uid), JSON.stringify(next));
+      if (conv.otherUserId) {
+        sessionStorage.setItem(`active_peer_${conv.id}`, conv.otherUserId);
+      }
+    } catch {
+      // Ignore sessionStorage quota/security errors
+    }
+  }, [loadUnlistedConversations]);
+
+  const pruneListedConversations = useCallback((uid: string, serverIds: Set<string>): Conversation[] => {
+    const cached = loadUnlistedConversations(uid);
+    if (cached.length === 0) return [];
+    const remaining = cached.filter((c) => !serverIds.has(c.id));
+    if (remaining.length !== cached.length && typeof window !== "undefined") {
+      try {
+        if (remaining.length === 0) {
+          sessionStorage.removeItem(getUnlistedStorageKey(uid));
+        } else {
+          sessionStorage.setItem(getUnlistedStorageKey(uid), JSON.stringify(remaining));
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return remaining;
+  }, [loadUnlistedConversations]);
 
   const basePath = pathname.startsWith("/business") ? "/business/chats" : "/chats";
   const isRootChatsPage = pathname === basePath;
@@ -219,7 +272,13 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
           })
         : [];
 
-      const merged = [...directConvs, ...groupConvs].sort(
+      const serverIds = new Set<string>([
+        ...directConvs.map((c) => c.id),
+        ...groupConvs.map((c) => c.id),
+      ]);
+      const unlistedConvs = myId ? pruneListedConversations(myId, serverIds) : [];
+
+      const merged = [...directConvs, ...groupConvs, ...unlistedConvs].sort(
         (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
       );
 
@@ -380,32 +439,74 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
         }));
       }
 
-      // Update the last message inline
+      const incomingLastMessage = {
+        id: payload.id || '',
+        senderId: senderId || '',
+        ciphertext: payload.ciphertext || null,
+        nonce: payload.nonce || null,
+        mediaType: payload.mediaType || null,
+        mediaUrl: payload.mediaUrl || null,
+        previewText: payload.previewText || (payload.encryptedKeys as any)?.previewText || null,
+        messageType: payload.messageType ?? 2,
+        encryptedKeys: payload.encryptedKeys || null,
+        isDeleted: false,
+        receipts: payload.receipts || [],
+        createdAt: payload.createdAt || new Date().toISOString(),
+      };
+
+      // Update the last message inline, or surface unlisted incoming 1:1 thread immediately
       setConversations((prev) => {
         const idx = prev.findIndex((c) => c.id === convId);
         if (idx === -1) {
+          const myId = currentUserIdRef.current;
+          // If this is an incoming 1:1 message for a thread omitted by GET /conversations,
+          // synthesize a live row immediately so it is visible, openable, and clearable.
+          if (senderId && senderId !== myId) {
+            const contact = getContactRef.current(senderId);
+            const resolved = resolveDisplayName(
+              {
+                userId: senderId,
+                phone: contact?.phoneNumber,
+                profileDisplayName:
+                  contact?.customName ||
+                  contact?.displayName ||
+                  payload.sender?.profile?.displayName ||
+                  payload.sender?.profile?.username,
+              },
+              contact
+            );
+            const synthesizedConv: Conversation = {
+              id: convId,
+              updatedAt: incomingLastMessage.createdAt,
+              otherUserId: senderId,
+              otherUserName: resolved.title || payload.sender?.profile?.displayName || "Chat",
+              otherUserAvatar: contact?.avatarUrl || payload.sender?.profile?.avatarUrl || null,
+              otherUserOnline: isUserOnlineRef.current(senderId),
+              isVerified: Boolean(contact?.isVerified),
+              accountType: (contact as any)?.accountType || "USER",
+              lastMessage: incomingLastMessage,
+            };
+            if (myId) {
+              saveUnlistedConversation(myId, synthesizedConv);
+            }
+            fetchData();
+            return [synthesizedConv, ...prev];
+          }
           // New conversation — do a full refetch
           fetchData();
           return prev;
         }
         const updated = [...prev];
-        updated[idx] = {
+        const nextConv: Conversation = {
           ...updated[idx],
-          lastMessage: {
-            id: payload.id || '',
-            senderId: payload.senderId || payload.sender?.id || '',
-            ciphertext: payload.ciphertext || null,
-            nonce: payload.nonce || null,
-            mediaType: payload.mediaType || null,
-            mediaUrl: payload.mediaUrl || null,
-            previewText: payload.previewText || (payload.encryptedKeys as any)?.previewText || null,
-            messageType: payload.messageType ?? 2,
-            encryptedKeys: payload.encryptedKeys || null,
-            isDeleted: false,
-            receipts: payload.receipts || [],
-            createdAt: payload.createdAt || new Date().toISOString(),
-          },
+          updatedAt: incomingLastMessage.createdAt,
+          lastMessage: incomingLastMessage,
         };
+        updated[idx] = nextConv;
+        const myId = currentUserIdRef.current;
+        if (myId && loadUnlistedConversations(myId).some((c) => c.id === convId)) {
+          saveUnlistedConversation(myId, nextConv);
+        }
         // Move to top (WhatsApp behaviour: most recent conversation floats up)
         const [moved] = updated.splice(idx, 1);
         return [moved, ...updated];
@@ -423,12 +524,16 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
 
           // 1. Check IndexedDB persistent cache first (instant — no crypto)
           let plain: string | null = null;
+          let cameFromPreview = false;
           if (msgId) plain = await getDecryptedMessage(myId, msgId);
           if (!plain && msgNonce) plain = await getDecryptedMessage(myId, `nonce_${msgNonce}`);
 
-          // 2. Use previewText if the sender attached one (fast fallback)
+          // 2. Use previewText if the sender attached one (fast UI preview only — NEVER persist to IndexedDB)
           const preview = payload.previewText || (payload.encryptedKeys as any)?.previewText;
-          if (!plain && preview) plain = preview;
+          if (!plain && preview) {
+            plain = preview;
+            cameFromPreview = true;
+          }
 
           // 3. Full pairwise decryption (online, uses fetched peer key)
           if (!plain && msgNonce) {
@@ -464,10 +569,12 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
             } catch {}
           }
 
-          // 4. Persist to IndexedDB and update preview state
+          // 4. Persist to IndexedDB ONLY when truly decrypted (never cache truncated 100-char previewText)
           if (plain) {
-            if (msgId) void storeDecryptedMessage(myId, msgId, plain);
-            if (msgNonce) void storeDecryptedMessage(myId, `nonce_${msgNonce}`, plain);
+            if (!cameFromPreview) {
+              if (msgId) void storeDecryptedMessage(myId, msgId, plain);
+              if (msgNonce) void storeDecryptedMessage(myId, `nonce_${msgNonce}`, plain);
+            }
             setDecryptedPreviews((prev) => ({
               ...prev,
               ...(msgId ? { [msgId]: plain! } : {}),
@@ -1430,12 +1537,12 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="flex h-full w-full bg-[#F8FAFC] dark:bg-[#0C1317]">
+    <div className="flex h-full w-full min-w-0 overflow-hidden bg-[#F8FAFC] dark:bg-[#0C1317]">
       {/* Sidebar */}
       <div
         className={cn(
-          "flex h-full w-full flex-col border-r border-[#E2E8F0] dark:border-[#222D34] bg-white dark:bg-[#111B21] md:w-[380px] lg:w-[420px] shrink-0 transition-all z-10",
-          !isRootChatsPage && "hidden md:flex"
+          "flex h-full w-full flex-col border-r border-[#E2E8F0] dark:border-[#222D34] bg-white dark:bg-[#111B21] lg:w-[380px] xl:w-[420px] shrink-0 transition-all z-10",
+          !isRootChatsPage && "hidden lg:flex"
         )}
       >
         {/* Header Area */}
@@ -1459,7 +1566,7 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
                   <Link 
                     href="/chats/favorites" 
                     title="Favorites" 
-                    className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[#F0F2F5] dark:hover:bg-[#202C33] text-[#54656F] dark:text-[#8696A0] hover:text-red-500 transition-colors focus:outline-none"
+                    className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[#F0F2F5] dark:hover:bg-[#202C33] text-[#54656F] dark:text-[#8696A0] hover:text-red-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
                     aria-label="Favorites"
                   >
                     <Heart className="h-4.5 w-4.5" />
@@ -1804,8 +1911,8 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
       {/* Main Content Area */}
       <div
         className={cn(
-          "flex-1 flex-col h-full bg-[#F8FAFC] dark:bg-[#0C1317]",
-          isRootChatsPage ? "hidden md:flex" : "flex"
+          "flex-1 min-w-0 flex-col h-full bg-[#F8FAFC] dark:bg-[#0C1317]",
+          isRootChatsPage ? "hidden lg:flex" : "flex"
         )}
       >
         {children}

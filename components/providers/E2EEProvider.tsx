@@ -48,26 +48,48 @@ export function E2EEProvider({ children }: { children: React.ReactNode }) {
       localStorage.setItem('registrationId', String(signalIdentity.registrationId));
     }
 
-    // 3. Register Signal Identity Key with Backend Directory
+    // 3. & 4. Check server pre-key health first, then only upload identity / signedPreKey
+    // when new, changed, or server state is empty — prevents redundant e2ee:peer_key_updated
+    // broadcasts on every page reload.
+    let serverPreKeyCount = 0;
     try {
-      const res = await chatService.uploadPublicKey(
-        deviceId,
-        signalIdentity.identityKeyBase64,
-        String(signalIdentity.registrationId)
-      );
-      if (res?.registrationId && typeof window !== 'undefined') {
-        localStorage.setItem('registrationId', String(res.registrationId));
-      }
-    } catch (e) {
-      console.error('[E2EEProvider] Failed to upload public key to directory:', e);
+      serverPreKeyCount = await chatService.fetchPreKeyCount(deviceId);
+    } catch {
+      serverPreKeyCount = 0;
     }
 
-    // 4. X3DH Pre-Key Pool Replenishment (Signal Protocol Architecture)
+    const identityUploadKey = `e2ee_uploaded_identity_${currentUserId}_${deviceId}`;
+    const identityFingerprint = `${signalIdentity.identityKeyBase64}:${signalIdentity.registrationId}`;
+    const lastUploadedIdentity =
+      typeof window !== "undefined" ? localStorage.getItem(identityUploadKey) : null;
+
+    if (lastUploadedIdentity !== identityFingerprint || serverPreKeyCount === 0) {
+      try {
+        const res = await chatService.uploadPublicKey(
+          deviceId,
+          signalIdentity.identityKeyBase64,
+          String(signalIdentity.registrationId)
+        );
+        if (typeof window !== "undefined") {
+          localStorage.setItem(identityUploadKey, identityFingerprint);
+          if (res?.registrationId) {
+            localStorage.setItem("registrationId", String(res.registrationId));
+          }
+        }
+      } catch (e) {
+        console.error("[E2EEProvider] Failed to upload public key to directory:", e);
+      }
+    }
+
+    // X3DH Pre-Key Pool Replenishment (Signal Protocol Architecture)
     try {
       const signedPreKey = await getOrGenerateSignedPreKey(currentUserId, 1);
       const store = getSignalProtocolStore(currentUserId);
       const localOpkCount = await store.getLocalPreKeyCount();
-      const serverPreKeyCount = await chatService.fetchPreKeyCount(deviceId);
+      const spkUploadKey = `e2ee_uploaded_spk_${currentUserId}_${deviceId}`;
+      const spkFingerprint = `${signedPreKey.keyId}:${signedPreKey.publicKey}`;
+      const lastUploadedSpk =
+        typeof window !== "undefined" ? localStorage.getItem(spkUploadKey) : null;
 
       // If either local store or server pool has fewer than 20 OPKs, regenerate a fresh batch of 50 OPKs
       if (localOpkCount < 20 || serverPreKeyCount < 20) {
@@ -79,14 +101,20 @@ export function E2EEProvider({ children }: { children: React.ReactNode }) {
           signedPreKey,
           oneTimePreKeys,
         });
-      } else {
+        if (typeof window !== "undefined") {
+          localStorage.setItem(spkUploadKey, spkFingerprint);
+        }
+      } else if (lastUploadedSpk !== spkFingerprint) {
         await chatService.uploadPreKeys({
           deviceId,
           signedPreKey,
         });
+        if (typeof window !== "undefined") {
+          localStorage.setItem(spkUploadKey, spkFingerprint);
+        }
       }
     } catch (preKeyErr) {
-      console.warn('[E2EEProvider] Pre-key check/upload warning:', preKeyErr);
+      console.warn("[E2EEProvider] Pre-key check/upload warning:", preKeyErr);
     }
 
     // 5. Broadcast keysReady with Signal Identity Public Key

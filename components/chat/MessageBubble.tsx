@@ -55,6 +55,16 @@ import {
   ContextMenuSubContent,
   ContextMenuLabel,
 } from "@/components/ui/context-menu";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { useCallContext } from "@/components/providers/CallContext";
 
@@ -205,6 +215,21 @@ export function MessageBubble({
 
   const { initiateCall } = useCallContext();
   const [isEditing, setIsEditing] = useState(false);
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+  const editTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!isEditing) return;
+    const rafId = requestAnimationFrame(() => {
+      const el = editTextareaRef.current;
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isEditing]);
 
   const previewCandidate = (msg as any).previewText || (msg as any).rawEncryptedKeys?.previewText;
   const hasValidPreview =
@@ -315,17 +340,34 @@ export function MessageBubble({
     return null;
   }
 
+  const formatTime = (dateString: string) => {
+    const d = new Date(dateString);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  };
+
   if (msg.isDeleted) {
     return (
       <div className={cn("flex w-full z-10 my-1 group/bubble relative items-center", isMe ? "justify-end" : "justify-start")}>
         <div className={cn("flex flex-col max-w-[75%]", isMe ? "items-end" : "items-start")}>
           <div
             className={cn(
-              "px-4 py-2.5 text-[14px] italic text-[#8F95B2] bg-[#F8FAFC] border border-[#E2E8F0] rounded-[16px]",
-              isMe ? "rounded-br-[4px]" : "rounded-bl-[4px]"
+              "px-4 py-2.5 text-[14px] italic rounded-[16px] border",
+              isMe
+                ? "rounded-br-[4px] text-[#54656F] bg-[#E7F8F0] border-[#C6EEDB] dark:text-[#A3B8B2] dark:bg-[#005C4B]/35 dark:border-[#005C4B]/60"
+                : "rounded-bl-[4px] text-[#667781] bg-[#F8FAFC] border-[#E2E8F0] dark:text-[#8696A0] dark:bg-[#202C33]/85 dark:border-[#2A3942]"
             )}
           >
             🚫 This message was deleted
+          </div>
+          <div
+            className={cn(
+              "flex items-center gap-1 mt-1 px-1 text-[11px] font-medium text-[#667781] dark:text-[#8696A0]",
+              isMe ? "justify-end" : "justify-start"
+            )}
+          >
+            <span title={formatFullDateTime(msg.createdAt)}>
+              {formatTime(msg.createdAt)}
+            </span>
           </div>
         </div>
       </div>
@@ -337,12 +379,12 @@ export function MessageBubble({
     return (
       <div
         className={cn(
-          "flex items-center gap-1 opacity-0 group-hover/bubble:opacity-100 transition-opacity self-center px-1.5 shrink-0 z-20",
+          "flex items-center gap-1 opacity-0 group-hover/bubble:opacity-100 focus-within:opacity-100 transition-opacity self-center px-1 sm:px-1.5 shrink-0 z-20",
           isMe ? "order-first" : "order-last"
         )}
       >
         {/* Quick React Button */}
-        <div className="relative" ref={reactionPickerRef}>
+        <div className="relative hidden sm:block" ref={reactionPickerRef}>
           <button
             type="button"
             onClick={() => setShowReactionPicker((p) => !p)}
@@ -386,7 +428,7 @@ export function MessageBubble({
         <button
           type="button"
           onClick={() => onReply?.(msg)}
-          className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-400 hover:text-slate-700 dark:hover:text-[#E9EDEF] transition-colors shadow-xs bg-white/90 dark:bg-[#202C33] border border-slate-200/80 dark:border-white/10 cursor-pointer"
+          className="hidden sm:inline-flex p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-400 hover:text-slate-700 dark:hover:text-[#E9EDEF] transition-colors shadow-xs bg-white/90 dark:bg-[#202C33] border border-slate-200/80 dark:border-white/10 cursor-pointer"
           title="Reply"
         >
           <Reply className="w-4 h-4" />
@@ -513,7 +555,7 @@ export function MessageBubble({
               <>
                 <DropdownMenuSeparator className="my-1 bg-slate-100 dark:bg-white/10" />
                 <DropdownMenuItem
-                  onClick={() => onUnsend?.(msg.id)}
+                  onClick={() => setIsDeleteConfirmOpen(true)}
                   className="flex items-center gap-3 px-3 py-2 text-[13.5px] font-medium text-red-600 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4 text-red-500" />
@@ -525,11 +567,6 @@ export function MessageBubble({
         </DropdownMenu>
       </div>
     );
-  };
-
-  const formatTime = (dateString: string) => {
-    const d = new Date(dateString);
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   };
 
   if (msg.mediaType === "call" && msg.mediaUrl) {
@@ -769,16 +806,16 @@ export function MessageBubble({
   return (
     <div
       id={`msg-${msg.id}`}
-      className={cn("flex w-full z-10 my-1 group/bubble relative items-center transition-all", isMe ? "justify-end" : "justify-start")}
+      className={cn("flex w-full min-w-0 z-10 my-1 group/bubble relative items-center transition-all", isMe ? "justify-end" : "justify-start")}
     >
       {renderOptionsMenu()}
-      <div className={cn("flex flex-col max-w-[80%] sm:max-w-[70%]", isMe ? "items-end" : "items-start")}>
+      <div className={cn("flex flex-col max-w-[82%] sm:max-w-[70%] min-w-0", isMe ? "items-end" : "items-start")}>
         {renderPinnedBadge()}
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <div
               className={cn(
-                "relative px-4 py-2.5 text-[14.5px] leading-relaxed shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] flex flex-col group cursor-default select-text transition-all",
+                "relative max-w-full break-words [overflow-wrap:anywhere] px-3.5 sm:px-4 py-2.5 text-[14.5px] leading-relaxed shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] flex flex-col group cursor-default select-text transition-all",
                 isMe 
                   ? "bg-[#D9FDD3] dark:bg-[#005C4B] text-[#111B21] dark:text-[#E9EDEF] rounded-2xl rounded-tr-[4px] border border-emerald-300/30 dark:border-emerald-700/20" 
                   : "bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] rounded-2xl rounded-tl-[4px] border border-gray-200/60 dark:border-[#2A3942]"
@@ -846,7 +883,9 @@ export function MessageBubble({
                       >
                         {msg.replyTo.senderId === currentUserId || msg.replyTo.senderName === "You"
                           ? "You"
-                          : msg.replyTo.senderName || peerName || "Contact"}
+                          : (msg.replyTo.senderName && msg.replyTo.senderName !== "Contact"
+                              ? msg.replyTo.senderName
+                              : peerName) || "Contact"}
                       </span>
                       {((msg.replyTo as any)?.sender?.isVerified || (msg.replyTo as any)?.isVerified) && (
                         <VerifiedBadge
@@ -890,6 +929,7 @@ export function MessageBubble({
                 isEditing ? (
                   <div className="flex flex-col gap-2 w-full min-w-[200px] mt-1">
                     <textarea
+                      ref={editTextareaRef}
                       value={editText}
                       onChange={(e) => setEditText(e.target.value)}
                       onKeyDown={(e) => {
@@ -1105,7 +1145,7 @@ export function MessageBubble({
               <>
                 <ContextMenuSeparator className="my-1 bg-slate-100 dark:bg-white/10" />
                 <ContextMenuItem
-                  onClick={() => onUnsend?.(msg.id)}
+                  onClick={() => setIsDeleteConfirmOpen(true)}
                   className="flex items-center gap-3 px-3 py-2 text-[13.5px] font-medium text-red-600 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4 text-red-500" />
@@ -1173,15 +1213,61 @@ export function MessageBubble({
                     <RotateCw className="w-3.5 h-3.5" />
                   </button>
                 )}
-                {status === "SENDING" && <Clock className="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 animate-pulse" />}
-                {status === "SENT" && <Check className="w-4 h-4 text-gray-400 dark:text-gray-400" strokeWidth={2.2} />}
-                {status === "DELIVERED" && <CheckCheck className="w-4 h-4 text-gray-400 dark:text-gray-400" strokeWidth={2.2} />}
-                {status === "SEEN" && <CheckCheck className="w-4 h-4 text-[#53BDEB]" strokeWidth={2.2} />}
+                {status === "SENDING" && (
+                  <span role="img" aria-label="Sending" title="Sending" className="inline-flex items-center">
+                    <Clock className="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 animate-pulse" aria-hidden="true" />
+                  </span>
+                )}
+                {status === "SENT" && (
+                  <span role="img" aria-label="Sent" title="Sent" className="inline-flex items-center">
+                    <Check className="w-4 h-4 text-gray-400 dark:text-gray-400" strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                )}
+                {status === "DELIVERED" && (
+                  <span role="img" aria-label="Delivered" title="Delivered" className="inline-flex items-center">
+                    <CheckCheck className="w-4 h-4 text-gray-400 dark:text-gray-400" strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                )}
+                {status === "SEEN" && (
+                  <span role="img" aria-label="Read" title="Read" className="inline-flex items-center">
+                    <CheckCheck className="w-4 h-4 text-[#53BDEB]" strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                )}
               </span>
             )}
           </span>
         </div>
       </div>
+
+      {isMe && onUnsend && (
+        <AlertDialog open={isDeleteConfirmOpen} onOpenChange={setIsDeleteConfirmOpen}>
+          <AlertDialogContent className="bg-white dark:bg-[#202C33] border border-black/10 dark:border-white/10 text-[#111B21] dark:text-[#E9EDEF]">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="text-[#111B21] dark:text-[#E9EDEF]">
+                Delete message for everyone?
+              </AlertDialogTitle>
+              <AlertDialogDescription className="text-[#54656F] dark:text-[#8696A0]">
+                This will permanently remove this message for everyone in the chat. This action cannot be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="bg-[#F8FAFC] dark:bg-[#182229] border-t border-[#E2E8F0] dark:border-[#2A3942]">
+              <AlertDialogCancel className="cursor-pointer">
+                Cancel
+              </AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                className="bg-red-600 hover:bg-red-700 text-white cursor-pointer"
+                onClick={() => {
+                  setIsDeleteConfirmOpen(false);
+                  onUnsend(msg.id);
+                }}
+              >
+                Delete for everyone
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </div>
   );
 }

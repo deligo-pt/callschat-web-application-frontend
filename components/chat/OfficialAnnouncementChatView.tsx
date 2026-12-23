@@ -201,7 +201,7 @@ export function OfficialAnnouncementChatView() {
         <div className="flex items-center gap-3">
           <button
             onClick={() => router.push("/chats")}
-            className="md:hidden rounded-full p-2 transition-colors hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#8696A0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
+            className="lg:hidden shrink-0 rounded-full p-2 transition-colors hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#8696A0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
             aria-label="Back to conversations list"
           >
             <ArrowLeft className="h-5 w-5" strokeWidth={2} />

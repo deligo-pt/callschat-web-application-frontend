@@ -102,11 +102,11 @@ function BusinessChatHeader({
   blockStatus?: any;
 }) {
   return (
-    <div className="flex items-center justify-between bg-white/95 dark:bg-[#202C33]/95 backdrop-blur-md px-4 py-2.5 border-b border-[#E2E8F0] dark:border-[#222D34] shadow-xs z-20 shrink-0 text-[#111B21] dark:text-[#E9EDEF]">
-      <div className="flex items-center gap-3">
+    <div className="flex items-center justify-between gap-2 bg-white/95 dark:bg-[#202C33]/95 backdrop-blur-md px-4 py-2.5 border-b border-[#E2E8F0] dark:border-[#222D34] shadow-xs z-20 shrink-0 text-[#111B21] dark:text-[#E9EDEF]">
+      <div className="flex items-center gap-3 min-w-0 flex-1">
         <button
           onClick={onBack}
-          className="md:hidden rounded-full p-2 transition-colors hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#8696A0]"
+          className="lg:hidden shrink-0 rounded-full p-2 transition-colors hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#8696A0]"
           aria-label="Back"
         >
           <ArrowLeft className="h-5 w-5" strokeWidth={2} />
@@ -118,22 +118,22 @@ function BusinessChatHeader({
         </div>
 
         {/* Details */}
-        <div className="flex flex-col">
-          <div className="flex items-center gap-1.5">
-            <h2 className="text-[16px] font-semibold text-[#111B21] dark:text-[#E9EDEF] tracking-tight">
+        <div className="flex flex-col min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h2 className="text-[16px] font-semibold text-[#111B21] dark:text-[#E9EDEF] tracking-tight truncate">
               {bizName}
             </h2>
             {bizVerified && (
               <VerifiedBadge type="BUSINESS" size="sm" />
             )}
           </div>
-          <span className="text-[11.5px] font-medium text-[#667781] dark:text-[#8696A0]">
+          <span className="text-[11.5px] font-medium text-[#667781] dark:text-[#8696A0] truncate">
             @{bizHandle} · Official Business
           </span>
         </div>
       </div>
 
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 shrink-0">
         {recipientId && initiateCall && (
           <>
             <button
@@ -353,11 +353,13 @@ function ChatRoomPageContent() {
 
     const init = async () => {
       try {
+        let myUserId = "";
         const token = localStorage.getItem("accessToken");
         if (token) {
           const decoded = parseJwt(token);
           if (decoded) {
-            setCurrentUserId(decoded.sub || decoded.id || "");
+            myUserId = decoded.sub || decoded.id || "";
+            setCurrentUserId(myUserId);
           }
         }
 
@@ -453,6 +455,33 @@ function ChatRoomPageContent() {
           // fall through to fallback contact lookup if fetchMyConversations fails
         }
 
+        let cachedUnlistedName = "";
+        let cachedUnlistedAvatar = "";
+        if (!finalRecipientId && typeof window !== "undefined" && conversationId) {
+          try {
+            const cachedPeer = sessionStorage.getItem(`active_peer_${conversationId}`);
+            if (cachedPeer && cachedPeer !== "null" && cachedPeer !== "undefined") {
+              finalRecipientId = cachedPeer;
+            }
+            if (myUserId) {
+              const rawUnlisted = sessionStorage.getItem(`callschat_unlisted_convs_${myUserId}`);
+              if (rawUnlisted) {
+                const parsed = JSON.parse(rawUnlisted);
+                if (Array.isArray(parsed)) {
+                  const match = parsed.find((c: { id?: string }) => c?.id === conversationId);
+                  if (match) {
+                    if (!finalRecipientId && match.otherUserId) {
+                      finalRecipientId = match.otherUserId;
+                    }
+                    if (match.otherUserName) cachedUnlistedName = match.otherUserName;
+                    if (match.otherUserAvatar) cachedUnlistedAvatar = match.otherUserAvatar;
+                  }
+                }
+              }
+            }
+          } catch {}
+        }
+
         if (finalRecipientId && finalRecipientId !== "null" && finalRecipientId !== "undefined") {
           setRecipientId(finalRecipientId);
           if (typeof window !== "undefined" && conversationId) {
@@ -466,14 +495,14 @@ function ChatRoomPageContent() {
             {
               userId: finalRecipientId,
               phone: contact?.phoneNumber,
-              profileDisplayName: contact?.customName || contact?.displayName,
+              profileDisplayName: contact?.customName || contact?.displayName || cachedUnlistedName || undefined,
             },
             contact
           );
 
           setIsRecipientInContacts(Boolean(contact || resolved.isSaved));
 
-          const displayName = resolved.title || "Chat";
+          const displayName = resolved.title || cachedUnlistedName || "Chat";
           const isVerifiedPeer = Boolean(contact?.isVerified);
           const peerAccountType = (contact as any)?.accountType || "USER";
 
@@ -482,6 +511,7 @@ function ChatRoomPageContent() {
             name: displayName,
             avatarUrl:
               contact?.avatarUrl ||
+              cachedUnlistedAvatar ||
               `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=F4F6FC&color=3B58F5`,
             isOnline: false,
             isVerified: isVerifiedPeer,
@@ -595,8 +625,73 @@ function ChatRoomPageContent() {
     loadMoreMessages,
     hasMoreMessages,
     isLoadingMore,
+    isLoadingHistory,
+    historyError,
     retryMessage,
   } = useChat(conversationId, currentUserId, recipientId, isBizChat);
+
+  // ── Fallback Peer Resolution from Message History ────────────────────────
+  // When an unlisted or direct-URL thread is opened without ?recipientId=,
+  // derive the peer's userId and profile metadata from loaded messages or receipts.
+  useEffect(() => {
+    if (isBizChat || !currentUserId) return;
+
+    const peerMsg = messages.find(
+      (m) => m.senderId && m.senderId !== currentUserId && m.senderId !== "system" && !m.isSystem
+    );
+    const receiptPeerId =
+      !peerMsg?.senderId
+        ? messages
+            .flatMap((m) => m.receipts || [])
+            .find((r) => r.userId && r.userId !== currentUserId)?.userId || ""
+        : "";
+    const derivedPeerId = recipientId || peerMsg?.senderId || receiptPeerId;
+
+    if (!derivedPeerId) return;
+
+    if (!recipientId) {
+      setRecipientId(derivedPeerId);
+      if (typeof window !== "undefined" && conversationId) {
+        try {
+          sessionStorage.setItem(`active_peer_${conversationId}`, derivedPeerId);
+        } catch {}
+      }
+    }
+
+    const contact = getContact(derivedPeerId);
+    const senderName = peerMsg?.sender?.displayName || peerMsg?.sender?.username || undefined;
+    const resolved = resolveDisplayName(
+      {
+        userId: derivedPeerId,
+        phone: contact?.phoneNumber,
+        profileDisplayName: contact?.customName || contact?.displayName || senderName,
+      },
+      contact
+    );
+    const displayName = resolved.title || senderName || "Chat";
+    const resolvedAvatar =
+      contact?.avatarUrl ||
+      peerMsg?.sender?.avatarUrl ||
+      `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=F4F6FC&color=3B58F5`;
+    const isVerifiedPeer = Boolean(contact?.isVerified || peerMsg?.sender?.isVerified);
+    const peerAccountType =
+      (contact as any)?.accountType || peerMsg?.sender?.accountType || "USER";
+
+    setRecipient((prev) => {
+      if (prev && prev.name && prev.name !== "Chat" && prev.name !== "Unknown") {
+        return prev;
+      }
+      return {
+        id: derivedPeerId,
+        name: displayName,
+        avatarUrl: resolvedAvatar,
+        isOnline: prev?.isOnline ?? false,
+        isVerified: isVerifiedPeer,
+        accountType: peerAccountType,
+        phone: contact?.phoneNumber || prev?.phone,
+      };
+    });
+  }, [recipientId, messages, currentUserId, isBizChat, conversationId, getContact]);
 
   // ── Disappear ticker ─────────────────────────────────────────────────────
   // Runs every second ONLY when there are active disappearing messages so timers
@@ -897,7 +992,7 @@ function ChatRoomPageContent() {
 
   return (
     <div
-      className="flex h-full w-full flex-col bg-[#F8FAFC] dark:bg-[#0C1317] relative overflow-hidden"
+      className="flex h-full w-full min-w-0 flex-col bg-[#F8FAFC] dark:bg-[#0C1317] relative overflow-hidden"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -928,31 +1023,35 @@ function ChatRoomPageContent() {
           blockStatus={blockStatus}
         />
       ) : (
-        <div className="flex items-center justify-between bg-white/95 dark:bg-[#202C33]/95 backdrop-blur-md px-4 py-2.5 border-b border-[#E2E8F0] dark:border-[#222D34] shadow-xs z-20 shrink-0 text-[#111B21] dark:text-[#E9EDEF]">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between gap-2 bg-white/95 dark:bg-[#202C33]/95 backdrop-blur-md px-4 py-2.5 border-b border-[#E2E8F0] dark:border-[#222D34] shadow-xs z-20 shrink-0 text-[#111B21] dark:text-[#E9EDEF]">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <Link
               href={basePath}
-              className="md:hidden rounded-full p-2 transition-colors hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#8696A0]"
+              className="lg:hidden shrink-0 rounded-full p-2 transition-colors hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#8696A0]"
               aria-label="Back"
             >
               <ArrowLeft className="h-5 w-5" strokeWidth={2} />
             </Link>
             <div 
-              className="flex items-center gap-3 cursor-pointer group"
+              className="flex items-center gap-3 cursor-pointer group min-w-0 flex-1"
               onClick={() => setIsContactProfileOpen(true)}
             >
               <div className="relative shrink-0">
-                <AvatarImage
-                  src={recipient?.avatarUrl ? getOptimizedImageUrl(recipient.avatarUrl, 80, 80) : null}
-                  alt={recipient?.name || "User"}
-                  size={40}
-                  className="shadow-xs"
-                />
+                {isInitializing && !recipient ? (
+                  <div className="h-10 w-10 rounded-full bg-[#E2E8F0] dark:bg-[#2A3942] animate-pulse" />
+                ) : (
+                  <AvatarImage
+                    src={recipient?.avatarUrl ? getOptimizedImageUrl(recipient.avatarUrl, 80, 80) : null}
+                    alt={recipient?.name || "Chat"}
+                    size={40}
+                    className="shadow-xs"
+                  />
+                )}
               </div>
-              <div className="flex flex-col">
-                <div className="flex items-center gap-1.5">
-                  <h2 className="text-[16px] font-semibold text-[#111B21] dark:text-[#E9EDEF] tracking-tight group-hover:text-[#00A884] transition-colors">
-                    {recipient?.name || "Loading..."}
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h2 className="text-[16px] font-semibold text-[#111B21] dark:text-[#E9EDEF] tracking-tight group-hover:text-[#00A884] transition-colors truncate">
+                    {recipient?.name || (isInitializing ? "Loading..." : "Chat")}
                   </h2>
                   {recipient?.isVerified && (
                     <VerifiedBadge
@@ -981,7 +1080,7 @@ function ChatRoomPageContent() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={() =>
                 recipientId &&
@@ -1083,7 +1182,7 @@ function ChatRoomPageContent() {
       )}
 
       {/* ── Add to Contact Banner ──────────────────────────────────────────── */}
-      {!isBizChat && !isRecipientInContacts && !isAddContactDismissed && !isInitializing && !blockStatus?.isBlocked && (
+      {!isBizChat && Boolean(recipientId) && !isRecipientInContacts && !isAddContactDismissed && !isInitializing && !blockStatus?.isBlocked && (
         <div className="shrink-0 border-b border-[#E2E8F0] dark:border-[#222D34] bg-white dark:bg-[#182229] px-4 py-2.5 flex items-center justify-between gap-3 shadow-2xs z-10">
           <div className="flex flex-col">
             <span className="text-[12.5px] font-semibold text-[#111B21] dark:text-[#E9EDEF]">
@@ -1176,7 +1275,7 @@ function ChatRoomPageContent() {
       <div
         ref={parentRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto p-4 sm:p-5 chat-canvas-bg custom-scrollbar relative"
+        className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 chat-canvas-bg custom-scrollbar relative"
       >
         {isLoadingMore && (
           <div className="flex items-center justify-center py-2 shrink-0">
@@ -1185,29 +1284,44 @@ function ChatRoomPageContent() {
         )}
         {visibleMsgs.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full z-10 text-[#8F95B2]">
-            {isReady || isBizChat ? (
-              disappearAfterSeconds ? (
-                <div className="flex flex-col items-center gap-3 text-center max-w-[280px]">
-                  <div className="text-4xl animate-bounce">🔥</div>
-                  <div className="bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900/40 rounded-2xl px-5 py-4 text-center shadow-xs">
-                    <p className="text-[13px] font-bold text-purple-700 dark:text-purple-300 mb-1">
-                      Ephemeral Chat Active
-                    </p>
-                    <p className="text-[11px] font-medium text-purple-500 leading-relaxed">
-                      Messages in this conversation disappear automatically. Send your first secret message.
-                    </p>
-                  </div>
+            {isLoadingHistory || (!isReady && !isBizChat) ? (
+              <div className="flex flex-col items-center gap-2.5 text-center">
+                <Loader2 className="h-6 w-6 animate-spin text-[#00A884]" />
+                <span className="text-[12.5px] font-medium text-[#667781] dark:text-[#8696A0]">
+                  Loading messages...
+                </span>
+              </div>
+            ) : historyError ? (
+              <div className="flex flex-col items-center gap-3 text-center max-w-xs bg-white/90 dark:bg-[#182229] border border-[#E2E8F0] dark:border-[#2A3942] rounded-2xl px-5 py-4 shadow-xs">
+                <p className="text-[13px] font-medium text-[#54656F] dark:text-[#8696A0]">
+                  {historyError}
+                </p>
+                <Link
+                  href={basePath}
+                  className="rounded-full bg-[#00A884] hover:bg-[#008069] px-4 py-1.5 text-xs font-semibold text-white transition-colors"
+                >
+                  Back to Chats
+                </Link>
+              </div>
+            ) : disappearAfterSeconds ? (
+              <div className="flex flex-col items-center gap-3 text-center max-w-[280px]">
+                <div className="text-4xl animate-bounce">🔥</div>
+                <div className="bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900/40 rounded-2xl px-5 py-4 text-center shadow-xs">
+                  <p className="text-[13px] font-bold text-purple-700 dark:text-purple-300 mb-1">
+                    Ephemeral Chat Active
+                  </p>
+                  <p className="text-[11px] font-medium text-purple-500 leading-relaxed">
+                    Messages in this conversation disappear automatically. Send your first secret message.
+                  </p>
                 </div>
-              ) : (
-                <div className="bg-[#FFF8C6] dark:bg-[#182229] text-[#54656F] dark:text-[#8696A0] text-xs px-4 py-2 rounded-lg text-center shadow-2xs max-w-sm border border-[#FFE8A3]/40 dark:border-white/5 mx-auto">
-                  <Lock className="inline-block h-3 w-3 mr-1 mb-0.5 text-[#00A884]" />
-                  {isBizChat
-                    ? "Your messages to this business are private and secure."
-                    : "Messages are end-to-end encrypted. No one outside of this chat, not even CallsChat, can read or listen to them."}
-                </div>
-              )
+              </div>
             ) : (
-              <Loader2 className="h-6 w-6 animate-spin text-[#00A884]" />
+              <div className="bg-[#FFF8C6] dark:bg-[#182229] text-[#54656F] dark:text-[#8696A0] text-xs px-4 py-2 rounded-lg text-center shadow-2xs max-w-sm border border-[#FFE8A3]/40 dark:border-white/5 mx-auto">
+                <Lock className="inline-block h-3 w-3 mr-1 mb-0.5 text-[#00A884]" />
+                {isBizChat
+                  ? "Your messages to this business are private and secure."
+                  : "Messages are end-to-end encrypted. No one outside of this chat, not even CallsChat, can read or listen to them."}
+              </div>
             )}
           </div>
         ) : (

@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from "react";
+import React, { useRef, useState, useEffect, useCallback } from "react";
 import { Send, Paperclip, Camera, Mic, X, Loader2, Image as ImageIcon, Smile, Video, FileText, Trash2 } from "lucide-react";
 import { useMediaCapture } from "@/hooks/useMediaCapture";
 import { cn } from "@/lib/utils";
@@ -33,6 +33,34 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
   const docInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
+  const resizeRafRef = useRef<number | null>(null);
+  const lastHeightRef = useRef<string>("");
+
+  const scheduleTextareaResize = useCallback(() => {
+    if (typeof window === "undefined") return;
+    if (resizeRafRef.current !== null) {
+      cancelAnimationFrame(resizeRafRef.current);
+    }
+    resizeRafRef.current = requestAnimationFrame(() => {
+      resizeRafRef.current = null;
+      const el = textareaRef.current;
+      if (!el) return;
+      el.style.height = "auto";
+      const nextHeight = `${Math.min(el.scrollHeight, 120)}px`;
+      if (lastHeightRef.current !== nextHeight) {
+        lastHeightRef.current = nextHeight;
+      }
+      el.style.height = nextHeight;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (resizeRafRef.current !== null) {
+        cancelAnimationFrame(resizeRafRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (replyingTo && textareaRef.current) {
@@ -77,6 +105,11 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
     onSend(inputText, selectedFile);
     setInputText("");
     setSelectedFile(null);
+    if (resizeRafRef.current !== null) {
+      cancelAnimationFrame(resizeRafRef.current);
+      resizeRafRef.current = null;
+    }
+    lastHeightRef.current = "";
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
@@ -311,7 +344,7 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
         </div>
       )}
 
-      <form onSubmit={handleSend} className="flex items-center gap-2">
+      <form onSubmit={handleSend} className="flex items-center gap-2 min-w-0">
         {/* Hidden File Inputs */}
         <input
           type="file"
@@ -333,8 +366,9 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
           <button
             type="button"
             onClick={handleCancelRecording}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-[#54656F] dark:text-[#8696A0] hover:bg-black/5 dark:hover:bg-white/10 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-[#54656F] dark:text-[#8696A0] hover:bg-black/5 dark:hover:bg-white/10 hover:text-red-500 dark:hover:text-red-400 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
             title="Discard recording"
+            aria-label="Discard recording"
           >
             <Trash2 className="h-5 w-5" strokeWidth={1.75} />
           </button>
@@ -344,8 +378,9 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
               type="button"
               disabled={!isReady || isUploading}
               onClick={() => setShowEmojiPicker((prev) => !prev)}
-              className="emoji-toggle-btn flex h-10 w-10 items-center justify-center rounded-full text-[#54656F] dark:text-[#8696A0] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#00A884] dark:hover:text-[#00A884] transition-colors disabled:opacity-50"
+              className="emoji-toggle-btn flex h-10 w-10 items-center justify-center rounded-full text-[#54656F] dark:text-[#8696A0] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#00A884] dark:hover:text-[#00A884] transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
               title="Emoji"
+              aria-label="Insert emoji"
             >
               <Smile className="h-[22px] w-[22px]" strokeWidth={1.75} />
             </button>
@@ -353,8 +388,9 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
               type="button"
               onClick={() => galleryInputRef.current?.click()}
               disabled={!isReady || isUploading}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-[#54656F] dark:text-[#8696A0] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#00A884] dark:hover:text-[#00A884] transition-colors disabled:opacity-50"
+              className="flex h-10 w-10 items-center justify-center rounded-full text-[#54656F] dark:text-[#8696A0] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#00A884] dark:hover:text-[#00A884] transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
               title="Photos & Videos"
+              aria-label="Attach photos or videos"
             >
               <ImageIcon className="h-[22px] w-[22px]" strokeWidth={1.75} />
             </button>
@@ -362,15 +398,16 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
               type="button"
               onClick={() => docInputRef.current?.click()}
               disabled={!isReady || isUploading}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-[#54656F] dark:text-[#8696A0] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#00A884] dark:hover:text-[#00A884] transition-colors disabled:opacity-50"
+              className="flex h-10 w-10 items-center justify-center rounded-full text-[#54656F] dark:text-[#8696A0] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#00A884] dark:hover:text-[#00A884] transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
               title="Document"
+              aria-label="Attach document"
             >
               <Paperclip className="h-[22px] w-[22px]" strokeWidth={1.75} />
             </button>
           </div>
         )}
 
-        <div className="flex-1 bg-white dark:bg-[#2A3942] rounded-[22px] flex items-center px-4 py-1.5 shadow-xs min-h-[42px] border border-black/[0.04] dark:border-white/[0.04] relative">
+        <div className="flex-1 min-w-0 bg-white dark:bg-[#2A3942] rounded-[22px] flex items-center px-4 py-1.5 shadow-xs min-h-[42px] border border-black/[0.04] dark:border-white/[0.04] focus-within:ring-2 focus-within:ring-[#00A884] focus-within:border-[#00A884] transition-shadow relative">
           <QuickReplyDropdown
             isOpen={quickReply.isOpen}
             replies={quickReply.filteredReplies}
@@ -393,14 +430,13 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
               onChange={(e) => {
                 setInputText(e.target.value);
                 onTyping?.();
-                e.target.style.height = "auto";
-                e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
+                scheduleTextareaResize();
               }}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               disabled={!isReady || isUploading}
               placeholder={isReady ? "Type a message" : "Setting up encryption..."}
-              className="flex-1 bg-transparent text-[14.5px] text-[#111B21] dark:text-[#E9EDEF] placeholder-[#8696A0] focus:outline-none resize-none overflow-y-auto min-h-[22px] py-1 disabled:opacity-70"
+              className="flex-1 min-w-0 bg-transparent text-[14.5px] text-[#111B21] dark:text-[#E9EDEF] placeholder-[#8696A0] focus:outline-none resize-none overflow-y-auto min-h-[22px] py-1 disabled:opacity-70"
               rows={1}
               style={{ maxHeight: "120px" }}
             />
@@ -413,8 +449,9 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
             type="button"
             onClick={handleSendVoiceRecording}
             disabled={!isReady || isUploading || isSubmittingVoice}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] hover:bg-[#008069] text-white transition-all hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 shadow-xs"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] hover:bg-[#008069] text-white transition-all hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#00A884]"
             title="Send voice message"
+            aria-label="Send voice message"
           >
             {isSubmittingVoice || isUploading ? (
               <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} />
@@ -427,8 +464,9 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
             type="button"
             onClick={handleStartRecording}
             disabled={!isReady}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] hover:bg-[#008069] text-white transition-transform hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 shadow-xs"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] hover:bg-[#008069] text-white transition-transform hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#00A884]"
             title="Record voice message"
+            aria-label="Record voice message"
           >
             <Mic className="h-5 w-5" strokeWidth={2} />
           </button>
@@ -437,8 +475,9 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
           <button
             type="submit"
             disabled={!isReady || isUploading || (!inputText.trim() && !selectedFile)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] hover:bg-[#008069] text-white transition-all hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 shadow-xs"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] hover:bg-[#008069] text-white transition-all hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#00A884]"
             title="Send message"
+            aria-label="Send message"
           >
             {isUploading ? (
               <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} />
