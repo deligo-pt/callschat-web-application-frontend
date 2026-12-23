@@ -804,11 +804,15 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             return;
           }
 
-          // Check persistent cache first (by message ID, nonce, or ciphertext)
+          // For edited messages with a new nonce, NEVER trust stale byId cache alone —
+          // require a match on the updated nonce or ciphertext so edits never revert on reload.
+          const isEditedWithNewCipher = Boolean(msg.isEdited && msg.nonce);
+
+          // Check persistent cache first (by nonce/ciphertext, or message ID if unedited)
           let locallyStored =
-            (msg.id ? sentPlaintextCacheRef.current.get(msg.id) : null) ||
             (msg.nonce ? sentPlaintextCacheRef.current.get(msg.nonce) : null) ||
-            (msg.ciphertext ? sentPlaintextCacheRef.current.get(msg.ciphertext) : null);
+            (msg.ciphertext ? sentPlaintextCacheRef.current.get(msg.ciphertext) : null) ||
+            (!isEditedWithNewCipher && msg.id ? sentPlaintextCacheRef.current.get(msg.id) : null);
 
           if (locallyStored && !isValidPlaintext(locallyStored)) {
             locallyStored = null;
@@ -818,9 +822,9 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
           if (!locallyStored) {
             const existingInMemory = messagesRef.current.find(
               (m) =>
-                m.id === msg.id ||
                 (m.rawNonce && msg.nonce && m.rawNonce === msg.nonce) ||
-                (m.rawCiphertext && msg.ciphertext && m.rawCiphertext === msg.ciphertext)
+                (m.rawCiphertext && msg.ciphertext && m.rawCiphertext === msg.ciphertext) ||
+                (!isEditedWithNewCipher && m.id === msg.id)
             );
             if (existingInMemory?.text && isValidPlaintext(existingInMemory.text)) {
               locallyStored = existingInMemory.text;
@@ -829,11 +833,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
           // Check IndexedDB
           if (!locallyStored) {
-            const [byId, byNonce] = await Promise.all([
-              msg.id ? getDecryptedMessage(currentUserIdRef.current, msg.id) : Promise.resolve(null),
+            const [byNonce, byId] = await Promise.all([
               msg.nonce ? getDecryptedMessage(currentUserIdRef.current, `nonce_${msg.nonce}`) : Promise.resolve(null),
+              !isEditedWithNewCipher && msg.id ? getDecryptedMessage(currentUserIdRef.current, msg.id) : Promise.resolve(null),
             ]);
-            locallyStored = byId || byNonce;
+            locallyStored = byNonce || byId;
             if (!locallyStored && msg.ciphertext) {
               locallyStored =
                 (await getDecryptedMessage(currentUserIdRef.current, msg.ciphertext)) ||
@@ -877,9 +881,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         if (msg.senderId === currentUserIdRef.current) {
           // Sender own message recovery
           let resolvedText: string | null = null;
+          const isEditedWithNewCipher = Boolean(msg.isEdited && msg.nonce);
 
-          // 1. Try decrypting selfEncryptedSessionKey using active key and historical key ring
-          if (!resolvedText && encKeys?.selfEncryptedSessionKey) {
+          // 1. Try decrypting selfEncryptedSessionKey (skip when edited with new nonce,
+          //    because backend editMessage updates ciphertext+nonce without rewriting encryptedKeys)
+          if (!resolvedText && !isEditedWithNewCipher && encKeys?.selfEncryptedSessionKey) {
             const pubCandidates = [
               encKeys.senderPublicKey,
               activeMyPubKey,
@@ -2742,24 +2748,83 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     const handleMessageEdited = async (payload: any) => {
       if (payload.conversationId !== conversationId) return;
       const privKey = myPrivateKeyRef.current;
-      const pubKey = recipientPublicKeyRef.current;
       const isBiz = isBizChatRef.current;
-      const noPeer = !activePeerIdRef.current;
+      const peerId = activePeerIdRef.current || (payload.senderId !== currentUserIdRef.current ? payload.senderId : "");
+      const noPeer = !peerId;
       let text = payload.ciphertext || "";
-      if (!isBiz && !noPeer && payload.ciphertext && payload.nonce && privKey && pubKey) {
-        try {
-          text = await decryptMessage(payload.ciphertext, payload.nonce, pubKey, privKey);
-        } catch {
+      let decrypted = false;
+
+      if (!isBiz && !noPeer && payload.ciphertext && payload.nonce && privKey) {
+        const keyCandidates: string[] = [];
+        if (recipientPublicKeyRef.current) keyCandidates.push(recipientPublicKeyRef.current);
+        if (myPublicKeyRef.current && !keyCandidates.includes(myPublicKeyRef.current)) {
+          keyCandidates.push(myPublicKeyRef.current);
+        }
+
+        for (const k of keyCandidates) {
           try {
-            if (myPublicKeyRef.current) {
-              text = await decryptMessage(payload.ciphertext, payload.nonce, myPublicKeyRef.current, privKey);
+            text = await decryptMessage(payload.ciphertext, payload.nonce, k, privKey);
+            decrypted = true;
+            break;
+          } catch {}
+        }
+
+        // On-demand key fetch fallback if cached peer key was absent or rotated
+        if (!decrypted && peerId) {
+          try {
+            const res = await chatService.fetchRecipientKey(peerId);
+            const fetchedKeys: string[] = Array.isArray(res?.data)
+              ? res.data.map((d: { publicKey: string }) => d.publicKey).filter(Boolean)
+              : res?.data?.publicKey
+              ? [res.data.publicKey]
+              : [];
+            for (const k of fetchedKeys) {
+              if (keyCandidates.includes(k)) continue;
+              try {
+                text = await decryptMessage(payload.ciphertext, payload.nonce, k, privKey);
+                decrypted = true;
+                break;
+              } catch {}
             }
           } catch {}
         }
+      } else if (!payload.nonce && payload.ciphertext) {
+        decrypted = true;
       }
+
       const parsed = parseEditedText(text);
+      const finalText = parsed.text;
+      const myUid = currentUserIdRef.current;
+
+      // Persist updated edited plaintext to memory & IndexedDB so reload never reverts
+      if (decrypted && finalText && isValidPlaintext(finalText) && myUid) {
+        if (payload.id) {
+          sentPlaintextCacheRef.current.set(payload.id, finalText);
+          void storeDecryptedMessage(myUid, payload.id, finalText);
+        }
+        if (payload.nonce) {
+          sentPlaintextCacheRef.current.set(payload.nonce, finalText);
+          void storeDecryptedMessage(myUid, `nonce_${payload.nonce}`, finalText);
+        }
+        if (payload.ciphertext) {
+          sentPlaintextCacheRef.current.set(payload.ciphertext, finalText);
+          void storeDecryptedMessage(myUid, payload.ciphertext, finalText);
+          void storeDecryptedMessage(myUid, `cipher_${payload.ciphertext}`, finalText);
+        }
+      }
+
       setMessages((prev) =>
-        prev.map((m) => (m.id === payload.id ? { ...m, text: parsed.text, isEdited: parsed.isEdited } : m))
+        prev.map((m) =>
+          m.id === payload.id
+            ? {
+                ...m,
+                text: decrypted ? finalText : m.text,
+                isEdited: true,
+                rawCiphertext: payload.ciphertext ?? m.rawCiphertext,
+                rawNonce: payload.nonce ?? m.rawNonce,
+              }
+            : m
+        )
       );
     };
 
@@ -3659,7 +3724,10 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
   const editMessage = useCallback(
     async (messageId: string, newText: string) => {
-      if (!socket || !isConnected || !conversationId) return;
+      if (!socket || !isConnected || !conversationId) {
+        toast.error("Cannot edit message while disconnected.");
+        return;
+      }
       const formattedText = `__EDITED__:${newText}`;
       const targetPeerId =
         activePeerIdRef.current ||
@@ -3668,22 +3736,73 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         "";
       const isValidPeer = Boolean(targetPeerId && targetPeerId !== "null" && targetPeerId !== "undefined");
       const effectiveSkipEncryption = !isValidPeer || isBizChatRef.current;
-      let ciphertext, nonce;
+      let ciphertext: string;
+      let nonce: string | null;
+
       if (effectiveSkipEncryption) {
         ciphertext = formattedText;
         nonce = null;
       } else {
-        if (!myPrivateKey || !recipientPublicKey) return;
-        const encrypted = await encryptMessage(formattedText, recipientPublicKey, myPrivateKey);
+        const privKey = myPrivateKeyRef.current || myPrivateKey;
+        let peerPubKey = recipientPublicKeyRef.current || recipientPublicKey;
+
+        // Fetch peer public key on demand if state/ref hasn't resolved yet
+        if (!peerPubKey && targetPeerId) {
+          try {
+            const res = await chatService.fetchRecipientKey(targetPeerId);
+            const fetchedKey = Array.isArray(res?.data)
+              ? res.data[0]?.publicKey
+              : res?.data?.publicKey;
+            if (fetchedKey) {
+              peerPubKey = fetchedKey;
+              recipientPublicKeyRef.current = fetchedKey;
+              setRecipientPublicKey(fetchedKey);
+            }
+          } catch {}
+        }
+
+        if (!privKey || !peerPubKey) {
+          toast.error("Cannot edit message: encryption keys are still loading. Please try again.");
+          return;
+        }
+        const encrypted = await encryptMessage(formattedText, peerPubKey, privKey);
         ciphertext = encrypted.ciphertext;
         nonce = encrypted.nonce;
       }
+
       socket.emit("chat:edit_message", { messageId, conversationId, ciphertext, nonce });
+
+      // Persist edited plaintext to memory & IndexedDB immediately so reloads never revert
+      const myUid = currentUserIdRef.current || currentUserId;
+      if (myUid && newText) {
+        sentPlaintextCacheRef.current.set(messageId, newText);
+        void storeDecryptedMessage(myUid, messageId, newText);
+        if (nonce) {
+          sentPlaintextCacheRef.current.set(nonce, newText);
+          void storeDecryptedMessage(myUid, `nonce_${nonce}`, newText);
+        }
+        if (ciphertext) {
+          sentPlaintextCacheRef.current.set(ciphertext, newText);
+          void storeDecryptedMessage(myUid, ciphertext, newText);
+          void storeDecryptedMessage(myUid, `cipher_${ciphertext}`, newText);
+        }
+      }
+
       setMessages((prev) =>
-        prev.map((m) => (m.id === messageId ? { ...m, text: newText, isEdited: true } : m))
+        prev.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                text: newText,
+                isEdited: true,
+                rawCiphertext: ciphertext,
+                rawNonce: nonce,
+              }
+            : m
+        )
       );
     },
-    [socket, isConnected, conversationId, myPrivateKey, recipientPublicKey, activePeerId]
+    [socket, isConnected, conversationId, myPrivateKey, recipientPublicKey, activePeerId, currentUserId]
   );
 
   // Sub-hooks: pinned messages
