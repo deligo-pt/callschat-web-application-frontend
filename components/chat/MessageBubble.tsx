@@ -337,12 +337,12 @@ export function MessageBubble({
     return (
       <div
         className={cn(
-          "flex items-center gap-1 opacity-0 group-hover/bubble:opacity-100 transition-opacity self-center px-1.5 shrink-0 z-20",
+          "flex items-center gap-1 opacity-0 group-hover/bubble:opacity-100 focus-within:opacity-100 transition-opacity self-center px-1 sm:px-1.5 shrink-0 z-20",
           isMe ? "order-first" : "order-last"
         )}
       >
         {/* Quick React Button */}
-        <div className="relative" ref={reactionPickerRef}>
+        <div className="relative hidden sm:block" ref={reactionPickerRef}>
           <button
             type="button"
             onClick={() => setShowReactionPicker((p) => !p)}
@@ -386,7 +386,7 @@ export function MessageBubble({
         <button
           type="button"
           onClick={() => onReply?.(msg)}
-          className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-400 hover:text-slate-700 dark:hover:text-[#E9EDEF] transition-colors shadow-xs bg-white/90 dark:bg-[#202C33] border border-slate-200/80 dark:border-white/10 cursor-pointer"
+          className="hidden sm:inline-flex p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-400 hover:text-slate-700 dark:hover:text-[#E9EDEF] transition-colors shadow-xs bg-white/90 dark:bg-[#202C33] border border-slate-200/80 dark:border-white/10 cursor-pointer"
           title="Reply"
         >
           <Reply className="w-4 h-4" />
@@ -769,16 +769,16 @@ export function MessageBubble({
   return (
     <div
       id={`msg-${msg.id}`}
-      className={cn("flex w-full z-10 my-1 group/bubble relative items-center transition-all", isMe ? "justify-end" : "justify-start")}
+      className={cn("flex w-full min-w-0 z-10 my-1 group/bubble relative items-center transition-all", isMe ? "justify-end" : "justify-start")}
     >
       {renderOptionsMenu()}
-      <div className={cn("flex flex-col max-w-[80%] sm:max-w-[70%]", isMe ? "items-end" : "items-start")}>
+      <div className={cn("flex flex-col max-w-[82%] sm:max-w-[70%] min-w-0", isMe ? "items-end" : "items-start")}>
         {renderPinnedBadge()}
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <div
               className={cn(
-                "relative px-4 py-2.5 text-[14.5px] leading-relaxed shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] flex flex-col group cursor-default select-text transition-all",
+                "relative max-w-full break-words [overflow-wrap:anywhere] px-3.5 sm:px-4 py-2.5 text-[14.5px] leading-relaxed shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] flex flex-col group cursor-default select-text transition-all",
                 isMe 
                   ? "bg-[#D9FDD3] dark:bg-[#005C4B] text-[#111B21] dark:text-[#E9EDEF] rounded-2xl rounded-tr-[4px] border border-emerald-300/30 dark:border-emerald-700/20" 
                   : "bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] rounded-2xl rounded-tl-[4px] border border-gray-200/60 dark:border-[#2A3942]"

@@ -994,7 +994,7 @@ function ChatRoomPageContent() {
 
   return (
     <div
-      className="flex h-full w-full flex-col bg-[#F8FAFC] dark:bg-[#0C1317] relative overflow-hidden"
+      className="flex h-full w-full min-w-0 flex-col bg-[#F8FAFC] dark:bg-[#0C1317] relative overflow-hidden"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -1273,7 +1273,7 @@ function ChatRoomPageContent() {
       <div
         ref={parentRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto p-4 sm:p-5 chat-canvas-bg custom-scrollbar relative"
+        className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 chat-canvas-bg custom-scrollbar relative"
       >
         {isLoadingMore && (
           <div className="flex items-center justify-center py-2 shrink-0">
