@@ -55,6 +55,16 @@ import {
   ContextMenuSubContent,
   ContextMenuLabel,
 } from "@/components/ui/context-menu";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { useCallContext } from "@/components/providers/CallContext";
 
@@ -205,6 +215,7 @@ export function MessageBubble({
 
   const { initiateCall } = useCallContext();
   const [isEditing, setIsEditing] = useState(false);
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
 
   const previewCandidate = (msg as any).previewText || (msg as any).rawEncryptedKeys?.previewText;
   const hasValidPreview =
@@ -315,17 +326,34 @@ export function MessageBubble({
     return null;
   }
 
+  const formatTime = (dateString: string) => {
+    const d = new Date(dateString);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  };
+
   if (msg.isDeleted) {
     return (
       <div className={cn("flex w-full z-10 my-1 group/bubble relative items-center", isMe ? "justify-end" : "justify-start")}>
         <div className={cn("flex flex-col max-w-[75%]", isMe ? "items-end" : "items-start")}>
           <div
             className={cn(
-              "px-4 py-2.5 text-[14px] italic text-[#8F95B2] bg-[#F8FAFC] border border-[#E2E8F0] rounded-[16px]",
-              isMe ? "rounded-br-[4px]" : "rounded-bl-[4px]"
+              "px-4 py-2.5 text-[14px] italic rounded-[16px] border",
+              isMe
+                ? "rounded-br-[4px] text-[#54656F] bg-[#E7F8F0] border-[#C6EEDB] dark:text-[#A3B8B2] dark:bg-[#005C4B]/35 dark:border-[#005C4B]/60"
+                : "rounded-bl-[4px] text-[#667781] bg-[#F8FAFC] border-[#E2E8F0] dark:text-[#8696A0] dark:bg-[#202C33]/85 dark:border-[#2A3942]"
             )}
           >
             🚫 This message was deleted
+          </div>
+          <div
+            className={cn(
+              "flex items-center gap-1 mt-1 px-1 text-[11px] font-medium text-[#667781] dark:text-[#8696A0]",
+              isMe ? "justify-end" : "justify-start"
+            )}
+          >
+            <span title={formatFullDateTime(msg.createdAt)}>
+              {formatTime(msg.createdAt)}
+            </span>
           </div>
         </div>
       </div>
@@ -513,7 +541,7 @@ export function MessageBubble({
               <>
                 <DropdownMenuSeparator className="my-1 bg-slate-100 dark:bg-white/10" />
                 <DropdownMenuItem
-                  onClick={() => onUnsend?.(msg.id)}
+                  onClick={() => setIsDeleteConfirmOpen(true)}
                   className="flex items-center gap-3 px-3 py-2 text-[13.5px] font-medium text-red-600 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4 text-red-500" />
@@ -525,11 +553,6 @@ export function MessageBubble({
         </DropdownMenu>
       </div>
     );
-  };
-
-  const formatTime = (dateString: string) => {
-    const d = new Date(dateString);
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   };
 
   if (msg.mediaType === "call" && msg.mediaUrl) {
@@ -1105,7 +1128,7 @@ export function MessageBubble({
               <>
                 <ContextMenuSeparator className="my-1 bg-slate-100 dark:bg-white/10" />
                 <ContextMenuItem
-                  onClick={() => onUnsend?.(msg.id)}
+                  onClick={() => setIsDeleteConfirmOpen(true)}
                   className="flex items-center gap-3 px-3 py-2 text-[13.5px] font-medium text-red-600 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4 text-red-500" />
@@ -1182,6 +1205,36 @@ export function MessageBubble({
           </span>
         </div>
       </div>
+
+      {isMe && onUnsend && (
+        <AlertDialog open={isDeleteConfirmOpen} onOpenChange={setIsDeleteConfirmOpen}>
+          <AlertDialogContent className="bg-white dark:bg-[#202C33] border border-black/10 dark:border-white/10 text-[#111B21] dark:text-[#E9EDEF]">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="text-[#111B21] dark:text-[#E9EDEF]">
+                Delete message for everyone?
+              </AlertDialogTitle>
+              <AlertDialogDescription className="text-[#54656F] dark:text-[#8696A0]">
+                This will permanently remove this message for everyone in the chat. This action cannot be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="bg-[#F8FAFC] dark:bg-[#182229] border-t border-[#E2E8F0] dark:border-[#2A3942]">
+              <AlertDialogCancel className="cursor-pointer">
+                Cancel
+              </AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                className="bg-red-600 hover:bg-red-700 text-white cursor-pointer"
+                onClick={() => {
+                  setIsDeleteConfirmOpen(false);
+                  onUnsend(msg.id);
+                }}
+              >
+                Delete for everyone
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </div>
   );
 }

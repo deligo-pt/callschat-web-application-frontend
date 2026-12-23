@@ -1063,7 +1063,7 @@ export function GroupChatView({ groupId: propGroupId, backUrl = "/chats" }: Grou
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href={backUrl}
-              className="rounded-full p-1.5 text-[#54656F] dark:text-[#8696A0] transition-colors hover:bg-black/5 dark:hover:bg-white/10 md:hidden"
+              className="rounded-full p-1.5 text-[#54656F] dark:text-[#8696A0] transition-colors hover:bg-black/5 dark:hover:bg-white/10 lg:hidden shrink-0"
               onClick={(e) => e.stopPropagation()}
             >
               <ArrowLeft className="h-5 w-5" strokeWidth={2} />

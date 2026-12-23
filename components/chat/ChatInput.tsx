@@ -344,7 +344,7 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
         </div>
       )}
 
-      <form onSubmit={handleSend} className="flex items-center gap-2">
+      <form onSubmit={handleSend} className="flex items-center gap-2 min-w-0">
         {/* Hidden File Inputs */}
         <input
           type="file"
@@ -403,7 +403,7 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
           </div>
         )}
 
-        <div className="flex-1 bg-white dark:bg-[#2A3942] rounded-[22px] flex items-center px-4 py-1.5 shadow-xs min-h-[42px] border border-black/[0.04] dark:border-white/[0.04] relative">
+        <div className="flex-1 min-w-0 bg-white dark:bg-[#2A3942] rounded-[22px] flex items-center px-4 py-1.5 shadow-xs min-h-[42px] border border-black/[0.04] dark:border-white/[0.04] relative">
           <QuickReplyDropdown
             isOpen={quickReply.isOpen}
             replies={quickReply.filteredReplies}
@@ -432,7 +432,7 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
               onPaste={handlePaste}
               disabled={!isReady || isUploading}
               placeholder={isReady ? "Type a message" : "Setting up encryption..."}
-              className="flex-1 bg-transparent text-[14.5px] text-[#111B21] dark:text-[#E9EDEF] placeholder-[#8696A0] focus:outline-none resize-none overflow-y-auto min-h-[22px] py-1 disabled:opacity-70"
+              className="flex-1 min-w-0 bg-transparent text-[14.5px] text-[#111B21] dark:text-[#E9EDEF] placeholder-[#8696A0] focus:outline-none resize-none overflow-y-auto min-h-[22px] py-1 disabled:opacity-70"
               rows={1}
               style={{ maxHeight: "120px" }}
             />

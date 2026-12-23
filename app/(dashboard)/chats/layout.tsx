@@ -1537,12 +1537,12 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="flex h-full w-full bg-[#F8FAFC] dark:bg-[#0C1317]">
+    <div className="flex h-full w-full min-w-0 overflow-hidden bg-[#F8FAFC] dark:bg-[#0C1317]">
       {/* Sidebar */}
       <div
         className={cn(
-          "flex h-full w-full flex-col border-r border-[#E2E8F0] dark:border-[#222D34] bg-white dark:bg-[#111B21] md:w-[380px] lg:w-[420px] shrink-0 transition-all z-10",
-          !isRootChatsPage && "hidden md:flex"
+          "flex h-full w-full flex-col border-r border-[#E2E8F0] dark:border-[#222D34] bg-white dark:bg-[#111B21] lg:w-[380px] xl:w-[420px] shrink-0 transition-all z-10",
+          !isRootChatsPage && "hidden lg:flex"
         )}
       >
         {/* Header Area */}
@@ -1911,8 +1911,8 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
       {/* Main Content Area */}
       <div
         className={cn(
-          "flex-1 flex-col h-full bg-[#F8FAFC] dark:bg-[#0C1317]",
-          isRootChatsPage ? "hidden md:flex" : "flex"
+          "flex-1 min-w-0 flex-col h-full bg-[#F8FAFC] dark:bg-[#0C1317]",
+          isRootChatsPage ? "hidden lg:flex" : "flex"
         )}
       >
         {children}

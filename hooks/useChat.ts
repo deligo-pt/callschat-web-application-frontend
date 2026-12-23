@@ -76,6 +76,18 @@ export interface ChatMessage {
   id: string;
   conversationId: string;
   senderId: string;
+  sender?: {
+    id?: string;
+    displayName?: string | null;
+    username?: string | null;
+    avatarUrl?: string | null;
+    isVerified?: boolean;
+    accountType?: string;
+    profile?: {
+      displayName?: string;
+      avatarUrl?: string;
+    };
+  };
   text: string;
   createdAt: string;
   mediaUrl?: string;
@@ -281,6 +293,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hasMoreMessages, setHasMoreMessages] = useState<boolean>(true);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(() => Boolean(conversationId));
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [recipientPublicKey, setRecipientPublicKey] = useState<string | null>(null);
   const [myPrivateKey, setMyPrivateKey] = useState<string | null>(null);
   const [myPublicKey, setMyPublicKey] = useState<string | null>(null);
@@ -1163,6 +1177,20 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             id: msg.id,
             conversationId: msg.conversationId,
             senderId: msg.senderId,
+            sender: msg.sender
+              ? {
+                  id: msg.sender.id,
+                  displayName: msg.sender.displayName ?? null,
+                  username: msg.sender.username ?? null,
+                  avatarUrl: msg.sender.avatarUrl ?? null,
+                  isVerified: Boolean(msg.sender.isVerified),
+                  accountType: msg.sender.accountType,
+                  profile: msg.sender.profile ?? {
+                    displayName: msg.sender.displayName ?? undefined,
+                    avatarUrl: msg.sender.avatarUrl ?? undefined,
+                  },
+                }
+              : undefined,
             text: text,
             isEdited: msg.isEdited ?? false,
             createdAt: msg.createdAt,
@@ -1206,6 +1234,12 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     [requestRetryForMessage]
   );
 
+  // Reset history loading state when switching conversations
+  useEffect(() => {
+    setIsLoadingHistory(Boolean(conversationId));
+    setHistoryError(null);
+  }, [conversationId]);
+
   // ── Load Initial Message History ──────────────────────────────────────────
   // Gated on keysReady (from E2EEContext) so we never attempt to decrypt history
   // before E2EEProvider has finished initialising keys — prevents partial-state
@@ -1213,9 +1247,18 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
   useEffect(() => {
     if (!conversationId || !keysReady || !myPrivateKey || !currentUserId) return;
 
+    let cancelled = false;
+
     const loadHistory = async () => {
+      if (messagesRef.current.length === 0) {
+        setIsLoadingHistory(true);
+      }
+      setHistoryError(null);
+
       try {
         const historyRes = await chatService.fetchHistory(conversationId, undefined, 30);
+        if (cancelled) return;
+
         if (historyRes?.success && historyRes?.data) {
           const rawMessages = Array.isArray(historyRes.data)
             ? historyRes.data
@@ -1229,6 +1272,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             }
 
             const decryptedHistory = await decryptMessagesBatch(rawMessages);
+            if (cancelled) return;
             setMessages(decryptedHistory);
 
             // Proactively acknowledge delivery for any messages not yet marked as delivered
@@ -1250,13 +1294,28 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             }
           }
         }
-      } catch (err) {
+      } catch (err: any) {
+        if (cancelled) return;
+        const status = err?.response?.status;
+        if (status === 403 || status === 404) {
+          setHistoryError("This conversation is unavailable or you do not have access.");
+        } else {
+          setHistoryError("Unable to load message history. Please try again.");
+        }
         console.error("Failed to load history", err);
+      } finally {
+        if (!cancelled) {
+          setIsLoadingHistory(false);
+        }
       }
     };
 
     loadHistory();
-  }, [conversationId, myPrivateKey, myPublicKey, currentUserId, activePeerId, keysReady, keysRestoredVersion, decryptMessagesBatch, socket, isConnected]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, myPrivateKey, myPublicKey, currentUserId, keysReady, keysRestoredVersion, decryptMessagesBatch, socket, isConnected]);
 
   // ── Load More Messages (Infinite Reverse Pagination) ──────────────────────
   const loadMoreMessages = useCallback(async () => {
@@ -3868,6 +3927,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     loadMoreMessages,
     hasMoreMessages,
     isLoadingMore,
+    isLoadingHistory,
+    historyError,
     // UI considers the chat ready as long as we have our own keys and a valid connection
     isReady: !!(myPrivateKey && isConnected && conversationId),
   };
