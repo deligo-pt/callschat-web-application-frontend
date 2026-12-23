@@ -216,6 +216,20 @@ export function MessageBubble({
   const { initiateCall } = useCallContext();
   const [isEditing, setIsEditing] = useState(false);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+  const editTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!isEditing) return;
+    const rafId = requestAnimationFrame(() => {
+      const el = editTextareaRef.current;
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isEditing]);
 
   const previewCandidate = (msg as any).previewText || (msg as any).rawEncryptedKeys?.previewText;
   const hasValidPreview =
@@ -869,7 +883,9 @@ export function MessageBubble({
                       >
                         {msg.replyTo.senderId === currentUserId || msg.replyTo.senderName === "You"
                           ? "You"
-                          : msg.replyTo.senderName || peerName || "Contact"}
+                          : (msg.replyTo.senderName && msg.replyTo.senderName !== "Contact"
+                              ? msg.replyTo.senderName
+                              : peerName) || "Contact"}
                       </span>
                       {((msg.replyTo as any)?.sender?.isVerified || (msg.replyTo as any)?.isVerified) && (
                         <VerifiedBadge
@@ -913,6 +929,7 @@ export function MessageBubble({
                 isEditing ? (
                   <div className="flex flex-col gap-2 w-full min-w-[200px] mt-1">
                     <textarea
+                      ref={editTextareaRef}
                       value={editText}
                       onChange={(e) => setEditText(e.target.value)}
                       onKeyDown={(e) => {
@@ -1196,10 +1213,26 @@ export function MessageBubble({
                     <RotateCw className="w-3.5 h-3.5" />
                   </button>
                 )}
-                {status === "SENDING" && <Clock className="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 animate-pulse" />}
-                {status === "SENT" && <Check className="w-4 h-4 text-gray-400 dark:text-gray-400" strokeWidth={2.2} />}
-                {status === "DELIVERED" && <CheckCheck className="w-4 h-4 text-gray-400 dark:text-gray-400" strokeWidth={2.2} />}
-                {status === "SEEN" && <CheckCheck className="w-4 h-4 text-[#53BDEB]" strokeWidth={2.2} />}
+                {status === "SENDING" && (
+                  <span role="img" aria-label="Sending" title="Sending" className="inline-flex items-center">
+                    <Clock className="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 animate-pulse" aria-hidden="true" />
+                  </span>
+                )}
+                {status === "SENT" && (
+                  <span role="img" aria-label="Sent" title="Sent" className="inline-flex items-center">
+                    <Check className="w-4 h-4 text-gray-400 dark:text-gray-400" strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                )}
+                {status === "DELIVERED" && (
+                  <span role="img" aria-label="Delivered" title="Delivered" className="inline-flex items-center">
+                    <CheckCheck className="w-4 h-4 text-gray-400 dark:text-gray-400" strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                )}
+                {status === "SEEN" && (
+                  <span role="img" aria-label="Read" title="Read" className="inline-flex items-center">
+                    <CheckCheck className="w-4 h-4 text-[#53BDEB]" strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                )}
               </span>
             )}
           </span>

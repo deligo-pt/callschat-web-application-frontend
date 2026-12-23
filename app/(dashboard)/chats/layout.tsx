@@ -1566,7 +1566,7 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
                   <Link 
                     href="/chats/favorites" 
                     title="Favorites" 
-                    className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[#F0F2F5] dark:hover:bg-[#202C33] text-[#54656F] dark:text-[#8696A0] hover:text-red-500 transition-colors focus:outline-none"
+                    className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[#F0F2F5] dark:hover:bg-[#202C33] text-[#54656F] dark:text-[#8696A0] hover:text-red-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
                     aria-label="Favorites"
                   >
                     <Heart className="h-4.5 w-4.5" />

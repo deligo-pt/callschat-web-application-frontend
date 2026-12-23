@@ -47,24 +47,40 @@ export function useGlobalKeySync(socket: Socket | null, currentUserId: string | 
       console.log("🔑 [GlobalKeySync] Received e2ee:peer_key_updated for peer:", payload.userId, payload);
 
       try {
+        // Pre-key replenishment events (type === 'prekeys' or missing publicKey)
+        // do NOT rotate the peer's identity key and must never wipe an active Signal session.
+        if (payload.type === "prekeys" || !payload.publicKey) {
+          return;
+        }
+
         const store = getSignalProtocolStore(currentUserId);
         const remoteAddress = createSignalAddress(payload.userId, 1);
+        const incomingKeyBuf = base64ToArrayBuffer(payload.publicKey);
+        const isTrusted = await store.isTrustedIdentity(
+          remoteAddress.toString(),
+          incomingKeyBuf,
+          1 // Direction.SENDING
+        );
+        const cachedPub =
+          typeof window !== "undefined"
+            ? localStorage.getItem(`peer_pub_${payload.userId}`)
+            : null;
 
-        // 1. Invalidate stale Signal Double Ratchet session for this peer
+        // If the peer's identity key is unchanged and already trusted, preserve the active session.
+        if (isTrusted && cachedPub === payload.publicKey) {
+          return;
+        }
+
+        // 1. Invalidate stale Signal Double Ratchet session only on genuine identity key change
         await store.removeSession(remoteAddress.toString());
         console.log(`[GlobalKeySync] Cleared stale Signal session for ${payload.userId}`);
 
-        // 2. If new public key provided, update trusted identity
-        if (payload.publicKey) {
-          await store.saveIdentity(
-            remoteAddress.toString(),
-            base64ToArrayBuffer(payload.publicKey)
-          );
-          if (typeof window !== "undefined") {
-            localStorage.setItem(`peer_pub_${payload.userId}`, payload.publicKey);
-            if (payload.registrationId) {
-              localStorage.setItem(`calls_registration_id_${payload.userId}`, String(payload.registrationId));
-            }
+        // 2. Update trusted identity in SignalProtocolStore & localStorage
+        await store.saveIdentity(remoteAddress.toString(), incomingKeyBuf);
+        if (typeof window !== "undefined") {
+          localStorage.setItem(`peer_pub_${payload.userId}`, payload.publicKey);
+          if (payload.registrationId) {
+            localStorage.setItem(`calls_registration_id_${payload.userId}`, String(payload.registrationId));
           }
         }
 

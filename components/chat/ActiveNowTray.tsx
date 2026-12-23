@@ -8,6 +8,7 @@ import { useContacts } from "@/context/ContactsContext";
 import { resolveDisplayName } from "@/utils/resolveDisplayName";
 import { Loader2 } from "lucide-react";
 import { getOptimizedImageUrl } from "@/utils/image";
+import { AvatarImage } from "@/components/ui/AvatarImage";
 
 export function ActiveNowTray() {
   const router = useRouter();
@@ -68,10 +69,8 @@ export function ActiveNowTray() {
           );
 
           const displayName = resolved.title || user.name || "User";
-          const firstName = displayName.split(" ")[0] || "User";
           const rawAvatar = contact?.avatarUrl || user.avatar;
-          const fallbackAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=E0F2FE&color=0284C7&bold=true`;
-          const avatarSrc = rawAvatar ? getOptimizedImageUrl(rawAvatar, 48, 48) : fallbackAvatar;
+          const avatarSrc = rawAvatar ? getOptimizedImageUrl(rawAvatar, 96, 96) : null;
 
           return (
             <button
@@ -83,17 +82,12 @@ export function ActiveNowTray() {
               title={displayName}
             >
               <div className="relative">
-                <div className="h-[46px] w-[46px] rounded-full overflow-hidden ring-2 ring-transparent group-hover:ring-[#00A884] transition-all bg-[#F0F2F5] shadow-xs">
-                  <img
-                    src={getOptimizedImageUrl(avatarSrc)}
+                <div className="h-[46px] w-[46px] rounded-full overflow-hidden ring-2 ring-transparent group-hover:ring-[#00A884] transition-all shadow-xs">
+                  <AvatarImage
+                    src={avatarSrc}
                     alt={displayName}
-                    width={46}
-                    height={46}
-                    className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                    onError={(e) => {
-                      const el = e.currentTarget;
-                      el.src = fallbackAvatar;
-                    }}
+                    size={46}
+                    className="h-full w-full transition-transform duration-200 group-hover:scale-105"
                   />
                 </div>
                 {/* Clean WhatsApp-style online green badge with white border ring */}
@@ -102,8 +96,8 @@ export function ActiveNowTray() {
                   className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full bg-[#25D366] border-2 border-white dark:border-[#111B21] shadow-xs"
                 />
               </div>
-              <span className="text-[11px] font-medium text-[#111B21] dark:text-[#E9EDEF] max-w-[54px] truncate text-center group-hover:text-[#00A884] transition-colors">
-                {firstName}
+              <span className="text-[11px] font-medium text-[#111B21] dark:text-[#E9EDEF] max-w-[60px] truncate text-center group-hover:text-[#00A884] transition-colors">
+                {displayName}
               </span>
             </button>
           );

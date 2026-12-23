@@ -280,11 +280,23 @@ export default function ProfileEditPage() {
                 value={formData.displayName}
                 onChange={(e) => setFormData({ ...formData, displayName: e.target.value })}
                 className="h-[46px] w-full rounded-xl border border-slate-200 dark:border-[#2A3942] bg-[#F8FAFC] dark:bg-[#202C33] px-4 text-[13px] font-medium text-slate-800 dark:text-[#E9EDEF] placeholder:text-slate-400 dark:placeholder:text-[#8696A0] focus:border-blue-500 dark:focus:border-[#00A884] focus:bg-white dark:focus:bg-[#202C33] focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-[#00A884]/20 transition-all"
-                placeholder="User"
+                placeholder="Enter your name"
               />
               <Edit2 className="absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2563EB] dark:text-[#00A884]" />
             </div>
           </div>
+
+          {(userData?.profile?.username || formData.username) && (
+            <div className="flex flex-col gap-2">
+              <label className="text-[13px] font-bold text-[#0F172A] dark:text-[#E9EDEF]">Username</label>
+              <input
+                type="text"
+                value={`@${userData?.profile?.username || formData.username}`}
+                readOnly
+                className="h-[46px] w-full rounded-xl border border-slate-200 dark:border-[#2A3942] bg-[#F8FAFC] dark:bg-[#202C33]/60 px-4 text-[13px] font-medium text-slate-500 dark:text-[#8696A0] cursor-not-allowed"
+              />
+            </div>
+          )}
 
           <div className="flex flex-col gap-2">
             <label className="text-[13px] font-bold text-[#0F172A] dark:text-[#E9EDEF]">Phone</label>

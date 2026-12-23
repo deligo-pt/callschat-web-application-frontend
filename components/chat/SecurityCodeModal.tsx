@@ -16,6 +16,7 @@ import {
   KeyRound,
   Loader2,
   AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -24,6 +25,9 @@ import {
   computeSignalFingerprint,
   getSignalProtocolStore,
   arrayBufferToBase64,
+  base64ToArrayBuffer,
+  createSignalAddress,
+  buildSessionFromBundle,
 } from "@/utils/signalCrypto";
 import {
   getUserPublicKey,
@@ -72,6 +76,8 @@ export function SecurityCodeModal({
   const [isVerified, setIsVerified] = useState(false);
   const [verifiedAt, setVerifiedAt] = useState<string | null>(null);
   const [isCopying, setIsCopying] = useState(false);
+  const [isResyncing, setIsResyncing] = useState(false);
+  const [syncVersion, setSyncVersion] = useState(0);
   const [currentUserId, setCurrentUserId] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -168,7 +174,50 @@ export function SecurityCodeModal({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, peerId, peerName, directPeerPublicKey]);
+  }, [isOpen, peerId, peerName, directPeerPublicKey, syncVersion]);
+
+  const handleResyncKeys = async () => {
+    if (!peerId || isResyncing) return;
+    setIsResyncing(true);
+    try {
+      const token = localStorage.getItem("accessToken");
+      let myUid = currentUserId;
+      if (!myUid && token) {
+        const decoded = parseJwt(token);
+        if (decoded) myUid = decoded.sub || decoded.id || "";
+      }
+
+      // Clear cached peer bundle/keys so fresh server state is used
+      try {
+        sessionStorage.removeItem(`peer_bundle_${peerId}`);
+        sessionStorage.removeItem(`peer_keys_${peerId}`);
+        sessionStorage.removeItem(`peer_key_${peerId}`);
+      } catch {}
+
+      const bundleRes = await chatService.fetchPreKeyBundle(peerId);
+      const bundle = bundleRes?.data;
+
+      if (myUid && bundle?.identityKey && bundle?.signedPreKey?.publicKey) {
+        const store = getSignalProtocolStore(myUid);
+        const remoteAddress = createSignalAddress(peerId, 1);
+        await store.removeSession(remoteAddress.toString());
+        await store.saveIdentity(
+          remoteAddress.toString(),
+          base64ToArrayBuffer(bundle.identityKey)
+        );
+        await buildSessionFromBundle(myUid, peerId, bundle, 1);
+        localStorage.setItem(`peer_pub_${peerId}`, bundle.identityKey);
+      }
+
+      setSyncVersion((v) => v + 1);
+      toast.success(`Encryption keys re-synced with ${peerName}`);
+    } catch (err) {
+      console.error("[SecurityCodeModal] Failed to re-sync keys:", err);
+      toast.error("Failed to re-sync encryption keys. Please try again.");
+    } finally {
+      setIsResyncing(false);
+    }
+  };
 
   const handleCopyCode = async () => {
     if (!safetyData) return;
@@ -256,14 +305,26 @@ export function SecurityCodeModal({
               <p className="text-xs text-[#667781] dark:text-[#8696A0] max-w-xs">
                 {errorMessage}
               </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onClose}
-                className="mt-2 rounded-xl text-xs"
-              >
-                Close
-              </Button>
+              <div className="flex items-center gap-2 mt-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleResyncKeys}
+                  disabled={isResyncing}
+                  className="rounded-xl text-xs gap-1.5"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isResyncing ? "animate-spin" : ""}`} />
+                  {isResyncing ? "Re-syncing..." : "Re-sync Keys"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onClose}
+                  className="rounded-xl text-xs"
+                >
+                  Close
+                </Button>
+              </div>
             </div>
           ) : safetyData ? (
             <div>
@@ -362,6 +423,16 @@ export function SecurityCodeModal({
                     {isVerified ? "Clear Verification" : "Mark as Verified"}
                   </Button>
                 </div>
+
+                <Button
+                  variant="outline"
+                  onClick={handleResyncKeys}
+                  disabled={isResyncing}
+                  className="w-full rounded-xl h-9 text-xs font-semibold gap-2 border-[#E2E8F0] dark:border-[#222D34] hover:bg-[#F0F2F5] dark:hover:bg-[#182229] cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 text-[#00A884] ${isResyncing ? "animate-spin" : ""}`} />
+                  {isResyncing ? "Re-syncing encryption keys..." : "Re-sync Encryption Keys"}
+                </Button>
 
                 <p className="text-[11px] text-center text-[#8696A0] dark:text-[#667781]">
                   All messages and calls are protected with end-to-end encryption. No third party, not even CallsChat, can read or listen to them.

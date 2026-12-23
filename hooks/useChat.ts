@@ -875,6 +875,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       for (const msg of sortedMessages) {
         if (decryptedTextsMap.has(msg.id)) continue;
         if (!myPrivateKeyRef.current) break;
+        if (!msg.ciphertext || !msg.ciphertext.trim()) continue;
 
         let encKeys = msg.encryptedKeys as any;
         if (typeof encKeys === "string") {
@@ -1151,7 +1152,12 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               : null);
           const hasValidPreview = previewFallback && isValidPlaintext(previewFallback);
 
+          const hasCiphertext = Boolean(msg.ciphertext && msg.ciphertext.trim());
+          const isEmptyUnavailable =
+            !msg.isDeleted && !msg.mediaUrl && !hasCiphertext && !hasValidMapped && !hasValidPreview;
+
           const isPlaintext =
+            hasCiphertext &&
             !looksLikeCiphertext(msg.ciphertext) &&
             (isBizChatRef.current || isTicketMessage || (!msg.nonce && !isSignalMsg));
 
@@ -1159,19 +1165,21 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             !isMyMsg &&
             !hasValidMapped &&
             !hasValidPreview &&
-            !!msg.ciphertext &&
+            hasCiphertext &&
             !isPlaintext;
 
           const text =
             (hasValidMapped ? mappedText : null) ??
             (hasValidPreview ? previewFallback : null) ??
-            (msg.ciphertext
+            (hasCiphertext
               ? isPlaintext
-                ? parseEditedText(msg.ciphertext).text
+                ? parseEditedText(msg.ciphertext!).text
                 : isMyMsg
                   ? "🔒 Message sent before key update"
                   : "⏳ Waiting for this message. This may take a while."
-              : "");
+              : isEmptyUnavailable
+                ? "🔒 Message unavailable (empty payload)"
+                : "");
 
           return {
             id: msg.id,
@@ -2428,13 +2436,18 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       userId: string;
       deviceId: string;
       registrationId?: string;
-      publicKey: string;
+      publicKey?: string;
+      type?: "identity" | "prekeys";
     }) => {
-      console.log("ðŸ”‘ [Socket] Received e2ee:peer_key_updated:", payload);
+      if (!payload || payload.type === "prekeys" || !payload.publicKey) return;
+      const nextPublicKey = payload.publicKey;
       if (activePeerIdRef.current === payload.userId) {
         const previousKey = recipientPublicKeyRef.current;
-        recipientPublicKeyRef.current = payload.publicKey;
-        setRecipientPublicKey(payload.publicKey);
+        if (previousKey && previousKey === nextPublicKey) {
+          return;
+        }
+        recipientPublicKeyRef.current = nextPublicKey;
+        setRecipientPublicKey(nextPublicKey);
         if (payload.registrationId) {
           recipientRegistrationIdRef.current = payload.registrationId;
         }
@@ -2484,7 +2497,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
                   const dec = await decryptMessage(
                     m.rawCiphertext!,
                     m.rawNonce!,
-                    payload.publicKey,
+                    nextPublicKey,
                     privKey
                   );
                   if (dec) {

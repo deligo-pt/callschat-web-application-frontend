@@ -45,6 +45,7 @@ function ProfileSidebarNavigation() {
     userData,
     formData,
     avatarPreview,
+    isLoading,
     activeMode,
     notificationsEnabled,
     setNotificationsEnabled,
@@ -72,7 +73,7 @@ function ProfileSidebarNavigation() {
             <Link 
               href="/chats/favorites" 
               title="Favorites"
-              className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[#F0F2F5] dark:hover:bg-[#202C33] text-[#54656F] dark:text-[#8696A0] hover:text-red-500 transition-colors focus:outline-none"
+              className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[#F0F2F5] dark:hover:bg-[#202C33] text-[#54656F] dark:text-[#8696A0] hover:text-red-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
               aria-label="Favorites"
             >
               <Heart className="h-4.5 w-4.5" />
@@ -93,31 +94,50 @@ function ProfileSidebarNavigation() {
       {/* User Summary */}
       <div className="flex flex-col items-center px-6 pt-4 pb-6">
         <div className="h-20 w-20 rounded-full bg-[#EEF2FF] dark:bg-[#202C33] flex items-center justify-center border border-[#E0E7FF] dark:border-[#2A3942] mb-3 overflow-hidden shadow-sm">
-          {avatarPreview ? (
+          {isLoading && !userData ? (
+            <div className="h-full w-full bg-slate-200 dark:bg-[#2A3942] animate-pulse" />
+          ) : avatarPreview ? (
             <img src={avatarPreview} alt="Avatar" className="h-full w-full object-cover" />
           ) : (
             <UserCircle2 className="h-12 w-12 text-slate-400 dark:text-[#8696A0]" strokeWidth={1.5} />
           )}
         </div>
-        <div className="flex items-center gap-1.5 justify-center">
-          <h2 className="text-[16px] font-bold text-[#0F172A] dark:text-[#E9EDEF]">
-            {userData?.profile?.displayName || formData.displayName || "User"}
-          </h2>
-          {isVerified && (
-            <VerifiedBadge
-              type={badgeType}
-              size="sm"
-            />
-          )}
-        </div>
-        <p className="text-[12px] font-medium text-slate-500 dark:text-[#8696A0] mt-1">{formData.phone || "+111 xxx 2345"}</p>
-        {activeMode === "BUSINESS" && (
-          <span
-            onClick={() => router.push("/profile/edit")}
-            className="text-[12px] font-bold text-[#2563EB] dark:text-[#38BDF8] hover:underline cursor-pointer mt-1"
-          >
-            {businessProfile?.companyName || formData.companyName || "techzone"}
-          </span>
+        {isLoading && !userData ? (
+          <div className="flex flex-col items-center gap-2 mt-0.5">
+            <div className="h-4 w-28 rounded-md bg-slate-200 dark:bg-[#2A3942] animate-pulse" />
+            <div className="h-3 w-20 rounded-md bg-slate-200 dark:bg-[#2A3942] animate-pulse" />
+            <div className="h-3 w-32 rounded-md bg-slate-200 dark:bg-[#2A3942] animate-pulse" />
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-1.5 justify-center">
+              <h2 className="text-[16px] font-bold text-[#0F172A] dark:text-[#E9EDEF]">
+                {userData?.profile?.displayName || formData.displayName || ""}
+              </h2>
+              {isVerified && (
+                <VerifiedBadge
+                  type={badgeType}
+                  size="sm"
+                />
+              )}
+            </div>
+            {(userData?.profile?.username || formData.username) && (
+              <p className="text-[12px] font-semibold text-[#2563EB] dark:text-[#38BDF8] mt-0.5">
+                @{userData?.profile?.username || formData.username}
+              </p>
+            )}
+            {formData.phone && (
+              <p className="text-[12px] font-medium text-slate-500 dark:text-[#8696A0] mt-1">{formData.phone}</p>
+            )}
+            {activeMode === "BUSINESS" && (businessProfile?.companyName || formData.companyName) && (
+              <span
+                onClick={() => router.push("/profile/edit")}
+                className="text-[12px] font-bold text-[#2563EB] dark:text-[#38BDF8] hover:underline cursor-pointer mt-1"
+              >
+                {businessProfile?.companyName || formData.companyName}
+              </span>
+            )}
+          </>
         )}
         {isVerified ? (
           <div className={cn(
