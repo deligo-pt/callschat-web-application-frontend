@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback } from "react";
-import { Send, Paperclip, Camera, Mic, X, Loader2, Image as ImageIcon, Smile, Video, FileText, Trash2 } from "lucide-react";
+import { Send, Paperclip, Camera, Mic, X, Loader2, Image as ImageIcon, Smile, Video, FileText, Trash2, AlertCircle, RotateCw } from "lucide-react";
 import { useMediaCapture } from "@/hooks/useMediaCapture";
 import { cn } from "@/lib/utils";
 import { useQuickReply, QuickReplyDropdown } from "@/components/business/QuickReplyMenu";
@@ -84,7 +84,10 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
 
   const {
     isRecording,
+    isRequestingMic,
     recordingDuration,
+    micError,
+    clearMicError,
     startRecording,
     stopRecording,
     cancelRecording,
@@ -188,9 +191,13 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
   const handleStartRecording = async () => {
     try {
       await startRecording();
-    } catch (err) {
-      console.error("Failed to start voice recording:", err);
-      toast.error("Could not access microphone.");
+    } catch (err: unknown) {
+      const msg =
+        err && typeof err === "object" && "message" in err && typeof (err as { message?: unknown }).message === "string"
+          ? (err as { message: string }).message
+          : "Could not access microphone.";
+      console.warn("Failed to start voice recording:", msg);
+      toast.error(msg);
     }
   };
 
@@ -199,8 +206,10 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
     try {
       setIsSubmittingVoice(true);
       const audioFile = await stopRecording();
-      if (audioFile) {
+      if (audioFile && audioFile.size > 0) {
         onSend("", audioFile);
+      } else {
+        toast.info("Recording was too short. Please try again.");
       }
     } catch (err) {
       console.error("Failed to stop and send recording:", err);
@@ -255,6 +264,52 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
               onClick={handleCapturePhoto}
               className="absolute bottom-4 left-1/2 -translate-x-1/2 w-12 h-12 rounded-full bg-white border-4 border-gray-300 hover:scale-105 transition-transform shadow-lg"
             />
+          </div>
+        </div>
+      )}
+
+      {/* Inline Microphone Permission / Error Guidance Banner */}
+      {micError && !isRecording && (
+        <div
+          role="alert"
+          className="mb-2.5 flex items-start justify-between gap-3 rounded-2xl border border-amber-300/70 dark:border-amber-700/50 bg-amber-50 dark:bg-amber-950/35 px-3.5 py-2.5 text-left shadow-2xs"
+        >
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <AlertCircle className="h-4.5 w-4.5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+            <div className="flex flex-col min-w-0 flex-1 gap-1">
+              <span className="text-[13px] font-semibold text-amber-950 dark:text-amber-100 leading-snug">
+                {micError.title}
+              </span>
+              <span className="text-[12px] text-amber-900/90 dark:text-amber-200/90 leading-snug">
+                {micError.message}
+              </span>
+              {micError.steps.length > 0 && (
+                <ol className="mt-0.5 list-decimal pl-4 space-y-0.5 text-[11.5px] text-amber-900/80 dark:text-amber-200/80">
+                  {micError.steps.map((step, idx) => (
+                    <li key={idx}>{step}</li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleStartRecording}
+              disabled={isRequestingMic}
+              className="inline-flex items-center gap-1 rounded-full bg-[#00A884] hover:bg-[#008069] px-3 py-1 text-xs font-semibold text-white transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <RotateCw className="h-3 w-3" />
+              <span>Try Again</span>
+            </button>
+            <button
+              type="button"
+              onClick={clearMicError}
+              aria-label="Dismiss microphone notice"
+              className="p-1 rounded-full text-amber-800/70 hover:text-amber-950 dark:text-amber-300/70 dark:hover:text-amber-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
         </div>
       )}
@@ -463,12 +518,17 @@ export function ChatInput({ onSend, isReady, isUploading, onTyping, replyingTo, 
           <button
             type="button"
             onClick={handleStartRecording}
-            disabled={!isReady}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] hover:bg-[#008069] text-white transition-transform hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#00A884]"
-            title="Record voice message"
-            aria-label="Record voice message"
+            disabled={!isReady || isRequestingMic}
+            aria-busy={isRequestingMic}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] hover:bg-[#008069] text-white transition-transform hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#00A884] cursor-pointer"
+            title={isRequestingMic ? "Requesting microphone permission..." : "Record voice message"}
+            aria-label={isRequestingMic ? "Requesting microphone permission" : "Record voice message"}
           >
-            <Mic className="h-5 w-5" strokeWidth={2} />
+            {isRequestingMic ? (
+              <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} />
+            ) : (
+              <Mic className="h-5 w-5" strokeWidth={2} />
+            )}
           </button>
         ) : (
           /* Send Button */

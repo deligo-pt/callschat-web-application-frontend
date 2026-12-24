@@ -410,9 +410,13 @@ export function GroupInput({
   const handleStartRecording = async () => {
     try {
       await startRecording();
-    } catch (err) {
-      console.error("Failed to start voice recording:", err);
-      toast.error("Could not access microphone.");
+    } catch (err: unknown) {
+      const msg =
+        err && typeof err === "object" && "message" in err && typeof (err as { message?: unknown }).message === "string"
+          ? (err as { message: string }).message
+          : "Could not access microphone.";
+      console.warn("Failed to start voice recording:", msg);
+      toast.error(msg);
     }
   };
 
@@ -421,8 +425,10 @@ export function GroupInput({
     try {
       setIsSubmittingVoice(true);
       const audioFile = await stopRecording();
-      if (audioFile) {
+      if (audioFile && audioFile.size > 0) {
         onSend("", audioFile);
+      } else {
+        toast.info("Recording was too short. Please try again.");
       }
     } catch (err) {
       console.error("Failed to stop and send recording:", err);

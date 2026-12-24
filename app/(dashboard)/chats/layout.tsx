@@ -13,6 +13,12 @@ import { resolveDisplayName } from "@/utils/resolveDisplayName";
 import { cn } from "@/lib/utils";
 import { chatService } from "@/services/chat.service";
 import { groupService, GroupItem } from "@/services/group.service";
+import notificationService from "@/services/notification.service";
+import {
+  getPeerConversations,
+  getPeerIdForConversation,
+  registerPeerConversation,
+} from "@/utils/siblingConversations";
 import { useGroupStore } from "@/hooks/useGroupStore";
 import { decryptMessage, decryptGroupMessage } from "@/utils/crypto";
 import { decryptGroupNotification } from "@/utils/notificationPreview";
@@ -125,6 +131,8 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
   useEffect(() => { getContactRef.current = getContact; }, [getContact]);
   const isUserOnlineRef = React.useRef(isUserOnline);
   useEffect(() => { isUserOnlineRef.current = isUserOnline; }, [isUserOnline]);
+  const conversationsRef = React.useRef<Conversation[]>([]);
+  useEffect(() => { conversationsRef.current = conversations; }, [conversations]);
 
   // Helpers to persist incoming 1:1 threads omitted by GET /conversations (e.g. PERSONAL <-> BUSINESS split)
   // Auto-prunes as soon as the backend returns the conversation in GET /conversations.
@@ -133,7 +141,7 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
   const loadUnlistedConversations = useCallback((uid: string): Conversation[] => {
     if (typeof window === "undefined" || !uid) return [];
     try {
-      const raw = sessionStorage.getItem(getUnlistedStorageKey(uid));
+      const raw = localStorage.getItem(getUnlistedStorageKey(uid));
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? (parsed as Conversation[]) : [];
@@ -148,12 +156,13 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
       const existing = loadUnlistedConversations(uid);
       const filtered = existing.filter((c) => c.id !== conv.id);
       const next = [conv, ...filtered].slice(0, 30);
-      sessionStorage.setItem(getUnlistedStorageKey(uid), JSON.stringify(next));
+      localStorage.setItem(getUnlistedStorageKey(uid), JSON.stringify(next));
       if (conv.otherUserId) {
         sessionStorage.setItem(`active_peer_${conv.id}`, conv.otherUserId);
+        registerPeerConversation(uid, conv.otherUserId, conv.id);
       }
     } catch {
-      // Ignore sessionStorage quota/security errors
+      // Ignore localStorage quota/security errors
     }
   }, [loadUnlistedConversations]);
 
@@ -164,9 +173,9 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
     if (remaining.length !== cached.length && typeof window !== "undefined") {
       try {
         if (remaining.length === 0) {
-          sessionStorage.removeItem(getUnlistedStorageKey(uid));
+          localStorage.removeItem(getUnlistedStorageKey(uid));
         } else {
-          sessionStorage.setItem(getUnlistedStorageKey(uid), JSON.stringify(remaining));
+          localStorage.setItem(getUnlistedStorageKey(uid), JSON.stringify(remaining));
         }
       } catch {
         // Ignore storage errors
@@ -207,12 +216,13 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
       const myId = decoded?.sub || decoded?.id || "";
       setCurrentUserId(myId);
 
-      // Fetch 1v1 conversations, groups, and official announcements in parallel
-      const [convsRes, groupsRes, latestAnnRes, unreadAnnRes] = await Promise.all([
+      // Fetch 1v1 conversations, groups, official announcements, and notifications in parallel
+      const [convsRes, groupsRes, latestAnnRes, unreadAnnRes, notificationsRes] = await Promise.all([
         chatService.fetchMyConversations().catch(() => ({ success: false, data: [] })),
         groupService.fetchMyGroups().catch(() => ({ success: false, data: [] })),
         announcementService.getLatestAnnouncement().catch(() => ({ success: false, data: null })),
         announcementService.getUnreadCount().catch(() => ({ success: false, data: { unreadCount: 0 } })),
+        notificationService.getNotifications(1, 50, "all").catch(() => null),
       ]);
 
       if (latestAnnRes?.success && latestAnnRes.data) {
@@ -272,13 +282,162 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
           })
         : [];
 
+      const groupIdSet = new Set<string>(groupConvs.map((g) => g.id));
       const serverIds = new Set<string>([
         ...directConvs.map((c) => c.id),
-        ...groupConvs.map((c) => c.id),
+        ...groupIdSet,
       ]);
-      const unlistedConvs = myId ? pruneListedConversations(myId, serverIds) : [];
 
-      const merged = [...directConvs, ...groupConvs, ...unlistedConvs].sort(
+      // Register all listed non-workspace 1:1 conversations under their peerId
+      if (myId) {
+        for (const c of directConvs) {
+          if (c.otherUserId && !c.workspaceId) {
+            registerPeerConversation(myId, c.otherUserId, c.id);
+          }
+        }
+      }
+
+      // Discover unlisted 1:1 sibling threads from MESSAGE notifications (fresh sessions / cross-account split)
+      interface NotificationSeed {
+        routeId: string;
+        issuerId: string | null;
+        issuerName: string;
+        issuerAvatar: string | null;
+        unreadCount: number;
+      }
+      const notifSeeds = new Map<string, NotificationSeed>();
+      const notifList = notificationsRes?.data?.notifications || [];
+      for (const n of notifList) {
+        if (n.type !== "MESSAGE" || !n.routeId) continue;
+        if (groupIdSet.has(n.routeId)) continue;
+        try {
+          if (typeof window !== "undefined" && localStorage.getItem(`is_group_${n.routeId}`) === "true") {
+            continue;
+          }
+        } catch {}
+
+        const issuerId = n.issuerId || n.issuer?.id || null;
+        if (myId && issuerId) {
+          registerPeerConversation(myId, issuerId, n.routeId);
+        }
+
+        if (!serverIds.has(n.routeId)) {
+          const existingSeed = notifSeeds.get(n.routeId);
+          if (existingSeed) {
+            if (!n.isRead) existingSeed.unreadCount += 1;
+          } else if (notifSeeds.size < 10) {
+            const contact = issuerId ? getContactRef.current(issuerId) : undefined;
+            const resolved = issuerId
+              ? resolveDisplayName(
+                  {
+                    userId: issuerId,
+                    phone: contact?.phoneNumber,
+                    profileDisplayName:
+                      contact?.customName ||
+                      contact?.displayName ||
+                      n.issuer?.profile?.displayName ||
+                      n.issuer?.profile?.username,
+                  },
+                  contact
+                )
+              : null;
+            notifSeeds.set(n.routeId, {
+              routeId: n.routeId,
+              issuerId,
+              issuerName: resolved?.title || n.issuer?.profile?.displayName || "Chat",
+              issuerAvatar: contact?.avatarUrl || n.issuer?.profile?.avatarUrl || null,
+              unreadCount: n.isRead ? 0 : 1,
+            });
+          }
+        }
+      }
+
+      const notifUnlistedConvs: Conversation[] = [];
+      if (notifSeeds.size > 0) {
+        const seedEntries = Array.from(notifSeeds.values());
+        const latestResults = await Promise.all(
+          seedEntries.map((s) => chatService.fetchHistory(s.routeId, undefined, 1).catch(() => null))
+        );
+        seedEntries.forEach((seed, idx) => {
+          const res = latestResults[idx];
+          const rawMsgs = res?.success && res?.data
+            ? (Array.isArray(res.data) ? res.data : res.data.messages)
+            : null;
+          const latestMsg = Array.isArray(rawMsgs) && rawMsgs.length > 0 ? rawMsgs[0] : null;
+          if (!latestMsg || latestMsg.ticketId) return;
+          const synthesized: Conversation = {
+            id: seed.routeId,
+            updatedAt: latestMsg.createdAt || new Date().toISOString(),
+            otherUserId: seed.issuerId,
+            otherUserName: seed.issuerName,
+            otherUserAvatar: seed.issuerAvatar,
+            otherUserOnline: seed.issuerId ? isUserOnlineRef.current(seed.issuerId) : false,
+            unreadCount: seed.unreadCount,
+            lastMessage: {
+              id: latestMsg.id,
+              senderId: latestMsg.senderId || seed.issuerId || "",
+              ciphertext: latestMsg.ciphertext || null,
+              nonce: latestMsg.nonce || null,
+              mediaType: latestMsg.mediaType || null,
+              mediaUrl: latestMsg.mediaUrl || null,
+              previewText:
+                latestMsg.previewText || (latestMsg.encryptedKeys as any)?.previewText || null,
+              messageType: latestMsg.messageType ?? 2,
+              encryptedKeys: latestMsg.encryptedKeys || null,
+              isDeleted: Boolean(latestMsg.isDeleted),
+              receipts: latestMsg.receipts || [],
+              createdAt: latestMsg.createdAt || new Date().toISOString(),
+            },
+          };
+          notifUnlistedConvs.push(synthesized);
+          if (myId) {
+            saveUnlistedConversation(myId, synthesized);
+          }
+        });
+      }
+
+      const cachedUnlisted = myId ? pruneListedConversations(myId, serverIds) : [];
+      const unlistedById = new Map<string, Conversation>();
+      for (const c of cachedUnlisted) {
+        unlistedById.set(c.id, c);
+      }
+      for (const c of notifUnlistedConvs) {
+        unlistedById.set(c.id, c);
+      }
+
+      // Merge unlisted sibling 1:1 threads sharing the same peer into the primary listed row
+      const primaryByPeerId = new Map<string, Conversation>();
+      const clonedDirectConvs = directConvs.map((c) => ({ ...c }));
+      for (const c of clonedDirectConvs) {
+        if (c.otherUserId && !c.workspaceId && !primaryByPeerId.has(c.otherUserId)) {
+          primaryByPeerId.set(c.otherUserId, c);
+        }
+      }
+
+      const standaloneUnlisted: Conversation[] = [];
+      for (const unlisted of unlistedById.values()) {
+        const primary =
+          unlisted.otherUserId && !unlisted.workspaceId
+            ? primaryByPeerId.get(unlisted.otherUserId)
+            : undefined;
+        if (primary && unlisted.otherUserId) {
+          if (myId) {
+            registerPeerConversation(myId, unlisted.otherUserId, unlisted.id);
+          }
+          if (
+            unlisted.lastMessage &&
+            new Date(unlisted.updatedAt).getTime() > new Date(primary.updatedAt).getTime()
+          ) {
+            primary.lastMessage = unlisted.lastMessage;
+            primary.updatedAt = unlisted.updatedAt;
+          }
+          primary.unreadCount = (primary.unreadCount || 0) + (unlisted.unreadCount || 0);
+        } else {
+          standaloneUnlisted.push(unlisted);
+        }
+      }
+
+      const merged = [...clonedDirectConvs, ...groupConvs, ...standaloneUnlisted].sort(
         (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
       );
 
@@ -291,11 +450,11 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
           const msg = c.lastMessage;
           if (!msg) continue;
           let plain: string | null = null;
-          if (msg.id) {
-            plain = await getDecryptedMessage(myId, msg.id);
-          }
-          if (!plain && msg.nonce) {
+          if (msg.nonce) {
             plain = await getDecryptedMessage(myId, `nonce_${msg.nonce}`);
+          }
+          if (!plain && msg.id) {
+            plain = await getDecryptedMessage(myId, msg.id);
           }
           if (!plain && (msg.previewText || msg.encryptedKeys?.previewText)) {
             plain = msg.previewText || msg.encryptedKeys?.previewText;
@@ -392,9 +551,18 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore parse errors
     }
-    // Clear the real-time badge for the currently active conversation/group
+    // Clear the real-time badge for the currently active conversation/group and its peer siblings
     if (pathnameConvSegment) {
-      setRealtimeUnreadCounts((prev) => ({ ...prev, [pathnameConvSegment]: 0 }));
+      const myId = currentUserIdRef.current;
+      const peerId = myId ? getPeerIdForConversation(myId, pathnameConvSegment) : null;
+      const peerConvIds = myId && peerId ? getPeerConversations(myId, peerId) : [pathnameConvSegment];
+      setRealtimeUnreadCounts((prev) => {
+        const next = { ...prev, [pathnameConvSegment]: 0 };
+        for (const cid of peerConvIds) {
+          next[cid] = 0;
+        }
+        return next;
+      });
     }
     const prevSegment = prevConvSegmentRef.current;
     prevConvSegmentRef.current = pathnameConvSegment;
@@ -429,13 +597,32 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Increment real-time unread count if not currently viewing this conversation
+      // Increment real-time unread count if not currently viewing this conversation or its peer sibling
       const activeConvId = pathnameRef.current.split('/chats/')[1]?.split('?')[0];
       const senderId = payload.senderId || payload.sender?.id;
-      if (senderId && senderId !== currentUserIdRef.current && activeConvId !== convId) {
+      const myId = currentUserIdRef.current;
+      const activePeerId =
+        activeConvId && myId ? getPeerIdForConversation(myId, activeConvId) : null;
+      const activePeerConvIds =
+        activePeerId && myId ? getPeerConversations(myId, activePeerId) : [];
+      const isViewingPeer = Boolean(
+        activeConvId &&
+          (activeConvId === convId ||
+            activePeerConvIds.includes(convId) ||
+            (senderId && activePeerId === senderId))
+      );
+      if (senderId && senderId !== myId && !isViewingPeer) {
+        const directMatch = conversationsRef.current.find((c) => c.id === convId);
+        const peerMatch =
+          !directMatch && !payload.ticketId
+            ? conversationsRef.current.find(
+                (c) => !c.isGroup && !c.isOfficial && !c.workspaceId && c.otherUserId === senderId
+              )
+            : undefined;
+        const badgeConvId = directMatch?.id || peerMatch?.id || convId;
         setRealtimeUnreadCounts((prev) => ({
           ...prev,
-          [convId]: (prev[convId] || 0) + 1,
+          [badgeConvId]: (prev[badgeConvId] || 0) + 1,
         }));
       }
 
@@ -454,14 +641,31 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
         createdAt: payload.createdAt || new Date().toISOString(),
       };
 
-      // Update the last message inline, or surface unlisted incoming 1:1 thread immediately
+      // Update the last message inline, or merge/surface unlisted incoming 1:1 thread immediately
       setConversations((prev) => {
         const idx = prev.findIndex((c) => c.id === convId);
         if (idx === -1) {
           const myId = currentUserIdRef.current;
-          // If this is an incoming 1:1 message for a thread omitted by GET /conversations,
-          // synthesize a live row immediately so it is visible, openable, and clearable.
-          if (senderId && senderId !== myId) {
+          // If this is an incoming 1:1 message for a thread omitted by GET /conversations:
+          if (!payload.ticketId && senderId && senderId !== myId) {
+            const peerIdx = prev.findIndex(
+              (c) => !c.isGroup && !c.isOfficial && !c.workspaceId && c.otherUserId === senderId
+            );
+            if (peerIdx !== -1) {
+              if (myId) {
+                registerPeerConversation(myId, senderId, convId);
+              }
+              const updated = [...prev];
+              const existingPeerConv = updated[peerIdx];
+              updated[peerIdx] = {
+                ...existingPeerConv,
+                updatedAt: incomingLastMessage.createdAt,
+                lastMessage: incomingLastMessage,
+              };
+              const [moved] = updated.splice(peerIdx, 1);
+              return [moved, ...updated];
+            }
+
             const contact = getContactRef.current(senderId);
             const resolved = resolveDisplayName(
               {
@@ -592,10 +796,25 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
 
       // Clear unread badge if it's the current user reading OR if we just read it
       if (payload.userId === currentUserIdRef.current) {
-        setRealtimeUnreadCounts((prev) => ({ ...prev, [convId]: 0 }));
+        const myId = currentUserIdRef.current;
+        const peerId = myId ? getPeerIdForConversation(myId, convId) : null;
+        const peerConvIds = myId && peerId ? getPeerConversations(myId, peerId) : [convId];
+        setRealtimeUnreadCounts((prev) => {
+          const next: Record<string, number> = { ...prev, [convId]: 0 };
+          for (const cid of peerConvIds) {
+            next[cid] = 0;
+          }
+          return next;
+        });
         // Also update lastReadMap so hasUnread returns false
         const now = new Date().toISOString();
-        setLastReadMap((prev) => ({ ...prev, [convId]: now }));
+        setLastReadMap((prev) => {
+          const next: Record<string, string> = { ...prev, [convId]: now };
+          for (const cid of peerConvIds) {
+            next[cid] = now;
+          }
+          return next;
+        });
       } else {
         // Opposing user saw our messages — update outgoing lastMessage receipts to SEEN
         setConversations((prev) => {
@@ -1373,8 +1592,11 @@ function ChatsLayoutContent({ children }: { children: React.ReactNode }) {
         msg.mediaType !== "link" &&
         msg.mediaType !== "call")
     ) {
-      const raw = msg.mediaUrl ? decodeURIComponent(msg.mediaUrl.split("/").pop()?.split("?")[0] || "") : "";
-      const clean = raw.replace(/^\d{10,14}_/, "");
+      const raw =
+        msg.mediaUrl && !msg.mediaUrl.startsWith("blob:")
+          ? decodeURIComponent(msg.mediaUrl.split("/").pop()?.split("?")[0] || "")
+          : "";
+      const clean = raw.replace(/^\d{10,14}_(?:[a-zA-Z0-9]{6,10}_)?/, "");
       return `${youPrefix}📄 ${clean ? (clean.length > 25 ? `${clean.slice(0, 22)}...` : clean) : "Document"}`;
     }
 

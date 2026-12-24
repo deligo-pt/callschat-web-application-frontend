@@ -29,6 +29,7 @@ import {
   Copy,
   ChevronDown,
   ShieldAlert,
+  AlertCircle,
   Lock,
   RotateCw,
   Smile,
@@ -69,6 +70,58 @@ import { toast } from "sonner";
 import { useCallContext } from "@/components/providers/CallContext";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+const LONG_MESSAGE_CHAR_LIMIT = 700;
+const LONG_MESSAGE_LINE_LIMIT = 12;
+
+const resolveDocumentFileName = (
+  mediaUrl?: string | null,
+  explicitFileName?: string | null
+): string => {
+  if (explicitFileName && explicitFileName.trim()) {
+    return explicitFileName.trim();
+  }
+  if (!mediaUrl || mediaUrl.startsWith("blob:")) {
+    return "Document";
+  }
+  const rawSegment = mediaUrl.split("/").pop()?.split("?")[0] || "";
+  if (!rawSegment) return "Document";
+  let decoded = rawSegment;
+  try {
+    decoded = decodeURIComponent(rawSegment);
+  } catch {
+    decoded = rawSegment;
+  }
+  const cleaned = decoded.replace(/^\d{13}_[a-zA-Z0-9]{6,10}_/, "");
+  return cleaned || decoded || "Document";
+};
+
+const formatDocumentFileSize = (bytes?: number | null): string | null => {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
+    return null;
+  }
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+const getCollapsedPreview = (text: string): { isLong: boolean; collapsedText: string } => {
+  const lines = text.split("\n");
+  const isLong = text.length > LONG_MESSAGE_CHAR_LIMIT || lines.length > LONG_MESSAGE_LINE_LIMIT;
+  if (!isLong) {
+    return { isLong: false, collapsedText: text };
+  }
+  let truncated =
+    lines.length > LONG_MESSAGE_LINE_LIMIT
+      ? lines.slice(0, LONG_MESSAGE_LINE_LIMIT).join("\n")
+      : text;
+  if (truncated.length > LONG_MESSAGE_CHAR_LIMIT) {
+    const slice = truncated.slice(0, LONG_MESSAGE_CHAR_LIMIT);
+    const lastSpace = Math.max(slice.lastIndexOf(" "), slice.lastIndexOf("\n"));
+    truncated =
+      lastSpace > LONG_MESSAGE_CHAR_LIMIT - 40 ? slice.slice(0, lastSpace) : slice;
+  }
+  return { isLong: true, collapsedText: `${truncated.trimEnd()}…` };
+};
 
 const formatTextWithLinks = (text: string) => {
   const urlRegex = /(https?:\/\/[^\s]+)/g;
@@ -155,6 +208,10 @@ interface MessageBubbleProps {
     systemType?: string;
     isRetryExpired?: boolean;
     status?: string;
+    uploadProgress?: number;
+    uploadError?: string | null;
+    fileName?: string | null;
+    fileSize?: number | null;
   };
   isMe: boolean;
   showTail: boolean;
@@ -215,6 +272,7 @@ export function MessageBubble({
 
   const { initiateCall } = useCallContext();
   const [isEditing, setIsEditing] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -685,6 +743,13 @@ export function MessageBubble({
 
     const mediaKey = `media-${msg.id}-${msg.mediaUrl}`;
     const isOptimistic = msg.id.startsWith("optimistic-");
+    const isUploadFailed = status === "FAILED";
+    const progressLabel =
+      typeof msg.uploadProgress === "number"
+        ? msg.uploadProgress >= 100
+          ? "Sending..."
+          : `${msg.uploadProgress}%`
+        : "Uploading...";
 
     if (msg.mediaType === 'link') {
       return null;
@@ -712,13 +777,39 @@ export function MessageBubble({
                   target.src = rawUrl;
                 }
               }}
-              className={cn("rounded-lg max-w-sm w-full cursor-pointer object-cover transition-opacity hover:opacity-95", isOptimistic && "opacity-70 blur-[2px]")}
+              className={cn(
+                "rounded-lg max-w-sm w-full cursor-pointer object-cover transition-opacity hover:opacity-95",
+                isOptimistic && !isUploadFailed && "opacity-75 blur-[1.5px]",
+                isOptimistic && isUploadFailed && "opacity-50"
+              )}
             />
           </a>
-          {isOptimistic && (
+          {isOptimistic && isUploadFailed && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-lg bg-black/65 px-3 text-center text-white backdrop-blur-[2px]">
+              <AlertCircle className="w-6 h-6 text-red-400 shrink-0" />
+              <span className="text-xs font-medium leading-snug max-w-[220px]">
+                {msg.uploadError || "Image upload failed"}
+              </span>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRetry(msg.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#00A884] hover:bg-[#008069] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+              )}
+            </div>
+          )}
+          {isOptimistic && !isUploadFailed && (
             <div className="absolute inset-0 flex items-center justify-center">
-              <div className="bg-black/50 p-3 rounded-full text-white shadow-lg backdrop-blur-sm">
-                <Loader2 className="w-6 h-6 animate-spin" />
+              <div className="flex flex-col items-center gap-1 bg-black/60 px-3.5 py-2.5 rounded-2xl text-white shadow-lg backdrop-blur-sm">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span className="text-[11px] font-semibold tabular-nums">{progressLabel}</span>
               </div>
             </div>
           )}
@@ -733,12 +824,38 @@ export function MessageBubble({
             key={mediaKey}
             src={getRawMediaUrl(msg.mediaUrl)}
             controls={!isOptimistic}
-            className={cn("rounded-lg max-w-sm w-full max-h-[300px]", isOptimistic && "opacity-70 blur-[2px]")}
+            className={cn(
+              "rounded-lg max-w-sm w-full max-h-[300px]",
+              isOptimistic && !isUploadFailed && "opacity-75 blur-[1.5px]",
+              isOptimistic && isUploadFailed && "opacity-50"
+            )}
           />
-          {isOptimistic && (
+          {isOptimistic && isUploadFailed && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-lg bg-black/65 px-3 text-center text-white backdrop-blur-[2px]">
+              <AlertCircle className="w-6 h-6 text-red-400 shrink-0" />
+              <span className="text-xs font-medium leading-snug max-w-[220px]">
+                {msg.uploadError || "Video upload failed"}
+              </span>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRetry(msg.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#00A884] hover:bg-[#008069] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+              )}
+            </div>
+          )}
+          {isOptimistic && !isUploadFailed && (
             <div className="absolute inset-0 flex items-center justify-center">
-              <div className="bg-black/50 p-3 rounded-full text-white shadow-lg backdrop-blur-sm">
-                <Loader2 className="w-6 h-6 animate-spin" />
+              <div className="flex flex-col items-center gap-1 bg-black/60 px-3.5 py-2.5 rounded-2xl text-white shadow-lg backdrop-blur-sm">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span className="text-[11px] font-semibold tabular-nums">{progressLabel}</span>
               </div>
             </div>
           )}
@@ -747,43 +864,122 @@ export function MessageBubble({
     }
 
     // Document / Email Card
-    const fileName = msg.mediaUrl ? decodeURIComponent(msg.mediaUrl.split('/').pop()?.split('?')[0] || "Document") : "Document";
+    const fileName = resolveDocumentFileName(msg.mediaUrl, msg.fileName);
+    const sizeLabel = formatDocumentFileSize(msg.fileSize);
     const isEmailFile = fileName.toLowerCase().endsWith('.eml') || fileName.toLowerCase().endsWith('.msg');
+
+    if (isOptimistic) {
+      const uploadSubtitle = isUploadFailed
+        ? msg.uploadError || "Upload failed"
+        : typeof msg.uploadProgress === "number"
+        ? msg.uploadProgress >= 100
+          ? "Sending..."
+          : `Uploading ${msg.uploadProgress}%`
+        : "Uploading...";
+
+      return (
+        <div
+          key={mediaKey}
+          className={cn(
+            "flex items-center gap-3 p-2.5 rounded-xl mb-1 min-w-[220px] max-w-full border shadow-xs transition-colors",
+            isMe
+              ? "bg-black/[0.04] dark:bg-white/[0.08] border-black/[0.06] dark:border-white/[0.08] text-[#111B21] dark:text-[#E9EDEF]"
+              : "bg-[#F0F2F5] dark:bg-[#182229] border-gray-200 dark:border-[#2A3942] text-[#111B21] dark:text-[#E9EDEF]",
+            isUploadFailed && "border-red-400/60 dark:border-red-500/50"
+          )}
+        >
+          <div
+            className={cn(
+              "flex items-center justify-center w-10 h-10 rounded-lg shrink-0",
+              isUploadFailed
+                ? "bg-red-500/15 text-red-500"
+                : isMe
+                ? "bg-[#00A884]/15 text-[#008069] dark:text-[#25D366]"
+                : "bg-emerald-50 dark:bg-emerald-950/40 text-[#00A884]"
+            )}
+          >
+            {isUploadFailed ? (
+              <AlertCircle className="w-5 h-5" />
+            ) : (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            )}
+          </div>
+          <div className="flex flex-col flex-1 min-w-0">
+            <span className="text-sm font-semibold truncate leading-tight" title={fileName}>
+              {fileName}
+            </span>
+            <span
+              className={cn(
+                "text-xs font-medium truncate",
+                isUploadFailed
+                  ? "text-red-600 dark:text-red-400"
+                  : isMe
+                  ? "text-[#54656F] dark:text-[#8696A0]"
+                  : "text-[#667781] dark:text-[#8696A0]"
+              )}
+            >
+              {sizeLabel ? `${sizeLabel} · ${uploadSubtitle}` : uploadSubtitle}
+            </span>
+            {!isUploadFailed && typeof msg.uploadProgress === "number" && (
+              <div className="mt-1.5 h-1 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[#00A884] transition-all duration-150"
+                  style={{ width: `${Math.min(100, Math.max(0, msg.uploadProgress))}%` }}
+                />
+              </div>
+            )}
+          </div>
+          {isUploadFailed && onRetry && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRetry(msg.id);
+              }}
+              className="inline-flex items-center gap-1 rounded-full bg-[#00A884] hover:bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white shrink-0 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884]"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span>Retry</span>
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    const docTypeLabel = isEmailFile ? "Email File · Click to open" : "Document · Click to open";
     return (
       <a
         key={mediaKey}
-        href={isOptimistic ? undefined : getRawMediaUrl(msg.mediaUrl)}
-        target={isOptimistic ? undefined : "_blank"}
+        href={getRawMediaUrl(msg.mediaUrl)}
+        download={fileName}
+        target="_blank"
         rel="noopener noreferrer"
         className={cn(
-          "flex items-center gap-3 p-2.5 rounded-xl mb-1 min-w-[220px] border shadow-xs transition-colors",
-          isMe 
-            ? "bg-black/[0.04] dark:bg-white/[0.08] border-black/[0.06] dark:border-white/[0.08] hover:bg-black/[0.08] text-[#111B21] dark:text-[#E9EDEF]" 
-            : "bg-[#F0F2F5] dark:bg-[#182229] border-gray-200 dark:border-[#2A3942] hover:bg-[#E5E9EC] text-[#111B21] dark:text-[#E9EDEF]",
-          isOptimistic && "pointer-events-none opacity-80"
+          "flex items-center gap-3 p-2.5 rounded-xl mb-1 min-w-[220px] max-w-full border shadow-xs transition-colors",
+          isMe
+            ? "bg-black/[0.04] dark:bg-white/[0.08] border-black/[0.06] dark:border-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-[#111B21] dark:text-[#E9EDEF]"
+            : "bg-[#F0F2F5] dark:bg-[#182229] border-gray-200 dark:border-[#2A3942] hover:bg-[#E5E9EC] dark:hover:bg-[#233138] text-[#111B21] dark:text-[#E9EDEF]"
         )}
       >
-        <div className={cn(
-          "flex items-center justify-center w-10 h-10 rounded-lg shrink-0",
-          isMe ? "bg-[#00A884]/15 text-[#008069] dark:text-[#25D366]" : "bg-emerald-50 dark:bg-emerald-950/40 text-[#00A884]"
-        )}>
-          {isOptimistic ? (
-            <Loader2 className="w-5 h-5 animate-spin" />
-          ) : (
-            <FileText className="w-5 h-5" />
+        <div
+          className={cn(
+            "flex items-center justify-center w-10 h-10 rounded-lg shrink-0",
+            isMe ? "bg-[#00A884]/15 text-[#008069] dark:text-[#25D366]" : "bg-emerald-50 dark:bg-emerald-950/40 text-[#00A884]"
           )}
+        >
+          <FileText className="w-5 h-5" />
         </div>
-        <div className="flex flex-col flex-1 truncate">
-          <span className="text-sm font-semibold truncate leading-tight" title={fileName}>{fileName}</span>
-          <span className={cn("text-xs font-medium", isMe ? "text-[#54656F] dark:text-[#8696A0]" : "text-[#667781] dark:text-[#8696A0]")}>
-            {isOptimistic ? "Uploading..." : isEmailFile ? "Email File · Click to open" : "Document · Click to open"}
+        <div className="flex flex-col flex-1 min-w-0">
+          <span className="text-sm font-semibold truncate leading-tight" title={fileName}>
+            {fileName}
+          </span>
+          <span className={cn("text-xs font-medium truncate", isMe ? "text-[#54656F] dark:text-[#8696A0]" : "text-[#667781] dark:text-[#8696A0]")}>
+            {sizeLabel ? `${sizeLabel} · ${docTypeLabel}` : docTypeLabel}
           </span>
         </div>
-        {!isOptimistic && (
-          <div className={cn("w-8 h-8 rounded-full flex items-center justify-center transition-colors", isMe ? "hover:bg-black/10 dark:hover:bg-white/10" : "hover:bg-slate-200")}>
-            <Download className="w-4 h-4 text-[#54656F] dark:text-[#8696A0]" />
-          </div>
-        )}
+        <div className={cn("w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors", isMe ? "hover:bg-black/10 dark:hover:bg-white/10" : "hover:bg-slate-200 dark:hover:bg-white/10")}>
+          <Download className="w-4 h-4 text-[#54656F] dark:text-[#8696A0]" />
+        </div>
       </a>
     );
   };
@@ -995,14 +1191,32 @@ export function MessageBubble({
                     <Clock className="w-3.5 h-3.5 shrink-0 animate-pulse text-amber-500 dark:text-amber-400" />
                     <span>{msg.text}</span>
                   </div>
-                ) : (
-                  <span
-                    className="leading-snug whitespace-pre-wrap"
-                    style={{ wordBreak: "break-word" }}
-                  >
-                    {formatTextWithLinks(effectiveDisplayText)}
-                  </span>
-                )
+                ) : (() => {
+                  const { isLong, collapsedText } = getCollapsedPreview(effectiveDisplayText);
+                  const displayText = isLong && !isExpanded ? collapsedText : effectiveDisplayText;
+                  return (
+                    <div className="flex flex-col items-start min-w-0 max-w-full">
+                      <span
+                        className="leading-snug whitespace-pre-wrap max-w-full"
+                        style={{ wordBreak: "break-word" }}
+                      >
+                        {formatTextWithLinks(displayText)}
+                      </span>
+                      {isLong && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIsExpanded((prev) => !prev);
+                          }}
+                          className="mt-1 text-[13px] font-semibold text-[#027EB5] dark:text-[#53BDEB] hover:underline cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884] rounded-xs"
+                        >
+                          {isExpanded ? "Show less" : "Read more"}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()
               )}
 
               {/* Reaction Badges */}
@@ -1018,7 +1232,7 @@ export function MessageBubble({
                   }}
                   className={cn(
                     "absolute -bottom-2.5 flex items-center gap-0.5 bg-white dark:bg-[#202C33] px-1.5 py-0.5 rounded-full shadow-md border border-gray-200 dark:border-gray-700 text-xs cursor-pointer hover:scale-105 transition-transform z-10 select-none",
-                    isMe ? "right-2" : "left-2"
+                    isMe ? "right-2.5" : "left-2.5"
                   )}
                   title={myReaction ? `You reacted with ${myReaction.emoji} (Click to remove)` : "Reactions"}
                 >
@@ -1157,7 +1371,13 @@ export function MessageBubble({
         </ContextMenu>
         
         {/* Timestamp + disappear countdown outside the bubble */}
-        <div className={cn("flex items-center gap-1.5 mt-1 px-1", isMe ? "justify-end text-gray-500" : "justify-start text-gray-500")}>
+        <div
+          className={cn(
+            "flex items-center gap-1.5 px-1",
+            hasReactions ? "mt-3.5" : "mt-1",
+            isMe ? "justify-end text-gray-500" : "justify-start text-gray-500"
+          )}
+        >
           {/* WhatsApp-style countdown badge */}
           {secondsLeft !== null && (
             <span

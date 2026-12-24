@@ -627,6 +627,7 @@ function ChatRoomPageContent() {
     isLoadingMore,
     isLoadingHistory,
     historyError,
+    siblingConversationIds,
     retryMessage,
   } = useChat(conversationId, currentUserId, recipientId, isBizChat);
 
@@ -820,20 +821,28 @@ function ChatRoomPageContent() {
     }
   }, [messages.length]);
 
-  // Mark conversation as read
+  const siblingConvIdsKey = siblingConversationIds.join(",");
+
+  // Mark conversation (and any peer sibling threads) as read
   useEffect(() => {
     if (!conversationId) return;
     const now = new Date().toISOString();
+    const sibIds = siblingConvIdsKey ? siblingConvIdsKey.split(",").filter(Boolean) : [];
+    const targetIds = [conversationId, ...sibIds];
     try {
       const raw = localStorage.getItem("lastReadMap");
       const map: Record<string, string> = raw ? JSON.parse(raw) : {};
-      map[conversationId] = now;
+      for (const cid of targetIds) {
+        map[cid] = now;
+      }
       localStorage.setItem("lastReadMap", JSON.stringify(map));
     } catch {
       // ignore
     }
-    void chatService.markConversationAsRead(conversationId);
-  }, [conversationId]);
+    for (const cid of targetIds) {
+      void chatService.markConversationAsRead(cid);
+    }
+  }, [conversationId, siblingConvIdsKey]);
 
   const handleAddContact = async () => {
     if (!recipientId) return;
@@ -1275,7 +1284,7 @@ function ChatRoomPageContent() {
       <div
         ref={parentRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 chat-canvas-bg custom-scrollbar relative"
+        className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 pr-4 sm:pr-6 chat-canvas-bg custom-scrollbar relative"
       >
         {isLoadingMore && (
           <div className="flex items-center justify-center py-2 shrink-0">
@@ -1443,7 +1452,7 @@ function ChatRoomPageContent() {
         <ChatInput
           onSend={handleSend}
           isReady={isBizChat ? true : isReady}
-          isUploading={isUploading || isSendingFirstBizMessage}
+          isUploading={isSendingFirstBizMessage}
           onTyping={handleTyping}
           replyingTo={replyingTo}
           onCancelReply={() => setReplyingTo(null)}
@@ -1456,18 +1465,18 @@ function ChatRoomPageContent() {
         isOpen={isMediaPreviewOpen}
         file={pastedMediaFile}
         initialCaption={pastedMediaCaption}
-        isUploading={isUploading || isSendingFirstBizMessage}
+        isUploading={isSendingFirstBizMessage}
         replyingTo={replyingTo}
         onClose={() => {
           setIsMediaPreviewOpen(false);
           setPastedMediaFile(null);
           setPastedMediaCaption("");
         }}
-        onSend={async (file, caption) => {
-          await handleSend(caption, file);
+        onSend={(file, caption) => {
           setIsMediaPreviewOpen(false);
           setPastedMediaFile(null);
           setPastedMediaCaption("");
+          void handleSend(caption, file);
         }}
       />
 

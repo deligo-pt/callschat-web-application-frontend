@@ -1,4 +1,4 @@
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AppNotification } from "@/services/notification.service";
 import { chatService } from "@/services/chat.service";
 import { MessageCircle, PhoneMissed, UserPlus, Users, UserMinus, Info, ShieldCheck } from "lucide-react";
@@ -36,6 +36,8 @@ function getRelativeTimeShort(dateString: string, t: any) {
 export function NotificationItem({ notification, onMarkAsRead, onCloseDropdown, onAcceptContact, isProcessing, isResolved }: NotificationItemProps) {
   const t = useTranslations("notifications");
   const router = useRouter();
+  const pathname = usePathname();
+  const basePath = pathname?.startsWith("/business") ? "/business/chats" : "/chats";
 
   const handleClick = () => {
     if (!notification.isRead) {
@@ -43,27 +45,34 @@ export function NotificationItem({ notification, onMarkAsRead, onCloseDropdown, 
     }
     onCloseDropdown();
 
+    const resolvedIssuerId = notification.issuerId || notification.issuer?.id;
+
     switch (notification.type) {
       case "MESSAGE":
-        if (notification.routeId) router.push(`/chats/${notification.routeId}`);
+        if (notification.routeId) {
+          const query = resolvedIssuerId
+            ? `?recipientId=${encodeURIComponent(resolvedIssuerId)}`
+            : "";
+          router.push(`${basePath}/${notification.routeId}${query}`);
+        }
         break;
       case "GROUP_ADDED":
         if (notification.routeId) router.push(`/groups/${notification.routeId}`);
         break;
       case "CALL_MISSED": {
-        const issuerId = notification.issuerId;
+        const issuerId = resolvedIssuerId;
         if (issuerId) {
           void (async () => {
             try {
               const res = await chatService.initiateConversation(issuerId);
               const convId = res?.data?.conversationId ?? (res as any)?.conversationId;
               if (convId) {
-                router.push(`/chats/${convId}?recipientId=${issuerId}`);
+                router.push(`${basePath}/${convId}?recipientId=${encodeURIComponent(issuerId)}`);
               } else {
-                router.push(`/chats`);
+                router.push(basePath);
               }
             } catch {
-              router.push(`/chats`);
+              router.push(basePath);
             }
           })();
         }

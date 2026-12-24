@@ -63,6 +63,27 @@ const SENDER_COLORS = [
 ];
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+const LONG_MESSAGE_CHAR_LIMIT = 700;
+const LONG_MESSAGE_LINE_LIMIT = 12;
+
+const getCollapsedGroupPreview = (text: string): { isLong: boolean; collapsedText: string } => {
+  const lines = text.split("\n");
+  const isLong = text.length > LONG_MESSAGE_CHAR_LIMIT || lines.length > LONG_MESSAGE_LINE_LIMIT;
+  if (!isLong) {
+    return { isLong: false, collapsedText: text };
+  }
+  let truncated =
+    lines.length > LONG_MESSAGE_LINE_LIMIT
+      ? lines.slice(0, LONG_MESSAGE_LINE_LIMIT).join("\n")
+      : text;
+  if (truncated.length > LONG_MESSAGE_CHAR_LIMIT) {
+    const slice = truncated.slice(0, LONG_MESSAGE_CHAR_LIMIT);
+    const lastSpace = Math.max(slice.lastIndexOf(" "), slice.lastIndexOf("\n"));
+    truncated =
+      lastSpace > LONG_MESSAGE_CHAR_LIMIT - 40 ? slice.slice(0, lastSpace) : slice;
+  }
+  return { isLong: true, collapsedText: `${truncated.trimEnd()}…` };
+};
 
 function getSenderColor(id: string) {
   if (!id) return SENDER_COLORS[0];
@@ -253,6 +274,7 @@ export function GroupMessageBubble({
   members = [],
 }: GroupMessageBubbleProps) {
   const [isEditing, setIsEditing] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [editText, setEditText] = useState(msg.text);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const { startGroupCall } = useCallContext();
@@ -667,7 +689,8 @@ export function GroupMessageBubble({
     <div
       id={`msg-${msg.id}`}
       className={cn(
-        "flex w-full mb-1 group/bubble relative items-end",
+        "flex w-full group/bubble relative items-end",
+        hasReactions ? "mb-4" : "mb-1",
         isMe ? "justify-end" : "justify-start"
       )}
     >
@@ -697,7 +720,7 @@ export function GroupMessageBubble({
       {/* Main Bubble Content */}
       <div
         className={cn(
-          "flex flex-col max-w-[78%] md:max-w-[65%] rounded-2xl relative shadow-xs",
+          "flex flex-col max-w-[78%] md:max-w-[65%] min-w-0 rounded-2xl relative shadow-xs",
           isMe
             ? "bg-[#D9FDD3] dark:bg-[#005C4B] text-[#111B21] dark:text-[#E9EDEF] rounded-tr-[4px]"
             : "bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] rounded-tl-[4px]"
@@ -825,7 +848,7 @@ export function GroupMessageBubble({
 
         {/* Message Text or Inline Edit Form */}
         {!msg.poll && (msg.text || (!msg.mediaUrl && !isCallMessage && !msg.isSystem)) && (
-          <div className="px-3.5 py-2 text-[14px] leading-relaxed break-words whitespace-pre-wrap">
+          <div className="px-3.5 py-2 text-[14px] leading-relaxed break-words [overflow-wrap:anywhere] whitespace-pre-wrap">
             {isEditing ? (
               <div className="space-y-2 py-1 min-w-[200px]">
                 <textarea
@@ -874,9 +897,30 @@ export function GroupMessageBubble({
                   </button>
                 </div>
               </div>
-            ) : (
-              formatTextWithLinks(msg.text || "🔒 Encrypted group message", currentUserId, members)
-            )}
+            ) : (() => {
+              const rawText = msg.text || "🔒 Encrypted group message";
+              const { isLong, collapsedText } = getCollapsedGroupPreview(rawText);
+              const displayText = isLong && !isExpanded ? collapsedText : rawText;
+              return (
+                <div className="flex flex-col items-start min-w-0 max-w-full">
+                  <span className="max-w-full">
+                    {formatTextWithLinks(displayText, currentUserId, members)}
+                  </span>
+                  {isLong && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsExpanded((prev) => !prev);
+                      }}
+                      className="mt-1 text-[13px] font-semibold text-[#027EB5] dark:text-[#53BDEB] hover:underline cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A884] rounded-xs"
+                    >
+                      {isExpanded ? "Show less" : "Read more"}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 

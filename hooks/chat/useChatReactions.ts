@@ -5,6 +5,7 @@ import { ChatMessage, MessageReactionItem } from "../useChat";
 
 interface UseChatReactionsParams {
   conversationId: string;
+  knownConversationIds?: Set<string>;
   currentUserId: string;
   messages: ChatMessage[];
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
@@ -13,6 +14,7 @@ interface UseChatReactionsParams {
 
 export function useChatReactions({
   conversationId,
+  knownConversationIds,
   currentUserId,
   messages,
   setMessages,
@@ -27,7 +29,13 @@ export function useChatReactions({
       messageId: string;
       reactions: MessageReactionItem[];
     }) => {
-      if (payload.conversationId && payload.conversationId !== conversationId) return;
+      if (
+        payload.conversationId &&
+        payload.conversationId !== conversationId &&
+        !knownConversationIds?.has(payload.conversationId)
+      ) {
+        return;
+      }
       setMessages((prev) =>
         prev.map((m) =>
           m.id === payload.messageId ? { ...m, reactions: payload.reactions || [] } : m
@@ -40,7 +48,7 @@ export function useChatReactions({
     return () => {
       socket.off("chat:reaction_updated", handleReactionsUpdated);
     };
-  }, [socket, conversationId, setMessages]);
+  }, [socket, conversationId, knownConversationIds, setMessages]);
 
   const toggleReaction = useCallback(
     async (messageId: string, emoji: string) => {
@@ -80,11 +88,13 @@ export function useChatReactions({
         })
       );
 
+      const targetConvId = msg?.conversationId || conversationId;
+
       try {
         if (existing) {
-          await chatService.removeReaction(conversationId, messageId);
+          await chatService.removeReaction(targetConvId, messageId);
         } else {
-          await chatService.addReaction(conversationId, messageId, emoji);
+          await chatService.addReaction(targetConvId, messageId, emoji);
         }
       } catch (err) {
         console.error("[useChatReactions] Failed to toggle reaction", err);

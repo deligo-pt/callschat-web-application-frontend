@@ -2,6 +2,14 @@ import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { useSocket } from "@/components/providers/SocketProvider";
 import { useE2EE } from "@/context/E2EEContext";
 import { chatService } from "@/services/chat.service";
+import notificationService from "@/services/notification.service";
+import {
+  SIBLING_THREADS_UPDATED_EVENT,
+  extractCallLogId,
+  getSiblingConversationIds,
+  mergeAndDedupeRawMessages,
+  registerPeerConversation,
+} from "@/utils/siblingConversations";
 import {
   getUserPrivateKey,
   getUserPublicKey,
@@ -112,6 +120,10 @@ export interface ChatMessage {
   isRetryExpired?: boolean;
   previewText?: string | null;
   status?: "SENDING" | "WAITING_FOR_PEER_KEY" | "SENT" | "DELIVERED" | "SEEN" | "FAILED" | string;
+  uploadProgress?: number;
+  uploadError?: string | null;
+  fileName?: string | null;
+  fileSize?: number | null;
 }
 
 export interface PinnedMessage {
@@ -295,6 +307,16 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(() => Boolean(conversationId));
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [siblingConvIds, setSiblingConvIds] = useState<string[]>([]);
+  const siblingConvIdsKey = siblingConvIds.join(",");
+  const allConvIds = useMemo(
+    () => new Set([conversationId, ...siblingConvIds].filter(Boolean)),
+    [conversationId, siblingConvIds]
+  );
+  const allConvIdsRef = useRef<Set<string>>(allConvIds);
+  useEffect(() => {
+    allConvIdsRef.current = allConvIds;
+  }, [allConvIds]);
   const [recipientPublicKey, setRecipientPublicKey] = useState<string | null>(null);
   const [myPrivateKey, setMyPrivateKey] = useState<string | null>(null);
   const [myPublicKey, setMyPublicKey] = useState<string | null>(null);
@@ -313,6 +335,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
   // Sub-hooks: message reactions
   const { toggleReaction } = useChatReactions({
     conversationId,
+    knownConversationIds: allConvIds,
     currentUserId,
     messages,
     setMessages,
@@ -335,6 +358,18 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
   const sentPlaintextCacheRef = useRef<Map<string, string>>(new Map());
   const recentSentPlaintextsRef = useRef<{ text: string; optimisticId?: string; nonce?: string | null; ciphertext?: string | null; timestamp: number }[]>([]);
   const pendingOptimisticByKeyRef = useRef<Map<string, string>>(new Map());
+  const failedUploadFilesRef = useRef<
+    Map<
+      string,
+      {
+        file: File;
+        text: string;
+        replyTo: QuotedMessage | null;
+        skipEncryption: boolean;
+        currentUserId: string;
+      }
+    >
+  >(new Map());
   const optimisticSeqRef = useRef<number>(0);
   const retryRequestedMessagesRef = useRef<Set<string>>(new Set());
 
@@ -519,17 +554,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
           locallyStored = null;
         }
 
-        // 1b. If self-sent message, check if previewText is available
-        if (m.senderId === currentUserIdRef.current) {
-          const preview = (m as any).previewText || m.rawEncryptedKeys?.previewText;
-          if (preview && isValidPlaintext(preview)) {
-            decryptedMap.set(m.id, preview);
-            void storeDecryptedMessage(currentUserIdRef.current, m.id, preview);
-            continue;
-          }
-        }
-
-        // 1c. Fast-path: direct plaintext if marked or unencrypted
+        // 1b. Fast-path: direct plaintext if marked or unencrypted
         const isPlaintext =
           m.rawEncryptedKeys?.protocol === 'plaintext' ||
           m.rawMessageType === 0 ||
@@ -574,6 +599,15 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               }
             }
           } catch {}
+        }
+
+        // 2b. Display-only previewText fallback for self-sent messages (never persist truncated 100-char preview)
+        if (m.senderId === currentUserIdRef.current) {
+          const preview = (m as any).previewText || m.rawEncryptedKeys?.previewText;
+          if (preview && isValidPlaintext(preview)) {
+            decryptedMap.set(m.id, preview);
+            continue;
+          }
         }
 
         // 3. Libsignal decryption if peer message
@@ -1248,12 +1282,82 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     setHistoryError(null);
   }, [conversationId]);
 
+  // ── Sibling 1:1 Conversation Discovery (Personal <-> Business Bridge) ─────
+  useEffect(() => {
+    if (!conversationId || !currentUserId || !activePeerId || isBizChat) {
+      setSiblingConvIds((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+
+    let cancelled = false;
+
+    const syncFromRegistry = () => {
+      const next = getSiblingConversationIds(currentUserId, activePeerId, conversationId);
+      setSiblingConvIds((prev) => {
+        if (prev.length === next.length && prev.every((id, idx) => id === next[idx])) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    registerPeerConversation(currentUserId, activePeerId, conversationId);
+    syncFromRegistry();
+
+    const handleRegistryUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<{
+        myUserId?: string;
+        peerId?: string;
+      }>).detail;
+      if (detail?.myUserId === currentUserId && detail?.peerId === activePeerId) {
+        syncFromRegistry();
+      }
+    };
+    window.addEventListener(SIBLING_THREADS_UPDATED_EVENT, handleRegistryUpdated);
+
+    notificationService
+      .getNotifications(1, 50, "all")
+      .then((res) => {
+        if (cancelled || !res?.data?.notifications) return;
+        let discovered = false;
+        for (const n of res.data.notifications) {
+          const issuerId = n.issuerId || n.issuer?.id;
+          if (
+            n.type === "MESSAGE" &&
+            n.routeId &&
+            n.routeId !== conversationId &&
+            issuerId === activePeerId
+          ) {
+            registerPeerConversation(currentUserId, activePeerId, n.routeId);
+            discovered = true;
+          }
+        }
+        if (discovered && !cancelled) {
+          syncFromRegistry();
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(SIBLING_THREADS_UPDATED_EVENT, handleRegistryUpdated);
+    };
+  }, [conversationId, currentUserId, activePeerId, isBizChat]);
+
   // ── Load Initial Message History ──────────────────────────────────────────
   // Gated on keysReady (from E2EEContext) so we never attempt to decrypt history
   // before E2EEProvider has finished initialising keys — prevents partial-state
   // decryption failures on fresh-login page loads.
   useEffect(() => {
     if (!conversationId || !keysReady || !myPrivateKey || !currentUserId) return;
+
+    // Avoid firing into a dead network when we already have rendered messages (e.g. laptop sleep / disconnect)
+    if (
+      messagesRef.current.length > 0 &&
+      (!isConnected || (typeof navigator !== "undefined" && !navigator.onLine))
+    ) {
+      return;
+    }
 
     let cancelled = false;
 
@@ -1264,53 +1368,92 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       setHistoryError(null);
 
       try {
-        const historyRes = await chatService.fetchHistory(conversationId, undefined, 30);
+        const activeSiblings = siblingConvIdsKey
+          ? siblingConvIdsKey.split(",").filter(Boolean)
+          : [];
+        const [primaryRes, ...siblingResults] = await Promise.all([
+          chatService.fetchHistory(conversationId, undefined, 30),
+          ...activeSiblings.map((sibId) =>
+            chatService.fetchHistory(sibId, undefined, 30).catch(() => null)
+          ),
+        ]);
         if (cancelled) return;
 
-        if (historyRes?.success && historyRes?.data) {
-          const rawMessages = Array.isArray(historyRes.data)
-            ? historyRes.data
-            : historyRes.data.messages;
+        const rawBatches: any[][] = [];
+        let anyHasMore = false;
 
-          if (Array.isArray(rawMessages)) {
-            if (historyRes.data.hasMore !== undefined) {
-              setHasMoreMessages(historyRes.data.hasMore);
+        if (primaryRes?.success && primaryRes?.data) {
+          const primaryMsgs = Array.isArray(primaryRes.data)
+            ? primaryRes.data
+            : primaryRes.data.messages;
+          if (Array.isArray(primaryMsgs)) {
+            rawBatches.push(primaryMsgs);
+            if (primaryRes.data.hasMore !== undefined) {
+              anyHasMore = anyHasMore || Boolean(primaryRes.data.hasMore);
             } else {
-              setHasMoreMessages(rawMessages.length >= 30);
+              anyHasMore = anyHasMore || primaryMsgs.length >= 30;
             }
+          }
+        }
 
-            const decryptedHistory = await decryptMessagesBatch(rawMessages);
-            if (cancelled) return;
-            setMessages(decryptedHistory);
+        for (const sibRes of siblingResults) {
+          if (!sibRes?.success || !sibRes?.data) continue;
+          const sibMsgs = Array.isArray(sibRes.data)
+            ? sibRes.data
+            : sibRes.data.messages;
+          if (!Array.isArray(sibMsgs) || sibMsgs.length === 0) continue;
+          // Never mix B2C ticket threads into personal 1:1 conversations
+          if (sibMsgs.some((m: any) => Boolean(m?.ticketId))) continue;
+          rawBatches.push(sibMsgs);
+          if (sibRes.data.hasMore !== undefined) {
+            anyHasMore = anyHasMore || Boolean(sibRes.data.hasMore);
+          } else {
+            anyHasMore = anyHasMore || sibMsgs.length >= 30;
+          }
+        }
 
-            // Proactively acknowledge delivery for any messages not yet marked as delivered
-            if (socket && isConnected) {
-              const undelivered = rawMessages.filter(
-                (m) =>
-                  m.senderId !== currentUserId &&
-                  (!m.receipts ||
-                    !m.receipts.some(
-                      (r: any) => r.userId === currentUserId && r.deliveredAt
-                    ))
-              );
-              undelivered.forEach((m) => {
-                socket.emit("chat:mark_delivered", {
-                  conversationId,
-                  messageId: m.id,
-                });
+        if (rawBatches.length > 0) {
+          const mergedRaw = mergeAndDedupeRawMessages(rawBatches);
+          setHasMoreMessages(anyHasMore);
+
+          const decryptedHistory = await decryptMessagesBatch(mergedRaw);
+          if (cancelled) return;
+          setMessages(decryptedHistory);
+
+          // Proactively acknowledge delivery for any messages not yet marked as delivered
+          if (socket && isConnected) {
+            const undelivered = mergedRaw.filter(
+              (m) =>
+                m.senderId !== currentUserId &&
+                (!m.receipts ||
+                  !m.receipts.some(
+                    (r: any) => r.userId === currentUserId && r.deliveredAt
+                  ))
+            );
+            undelivered.forEach((m) => {
+              socket.emit("chat:mark_delivered", {
+                conversationId: m.conversationId || conversationId,
+                messageId: m.id,
               });
-            }
+            });
           }
         }
       } catch (err: any) {
         if (cancelled) return;
         const status = err?.response?.status;
-        if (status === 403 || status === 404) {
-          setHistoryError("This conversation is unavailable or you do not have access.");
+        if (!err?.response) {
+          console.warn("Transient network error while loading history", err?.message || err);
+          if (messagesRef.current.length === 0) {
+            setHistoryError("Unable to load message history. Please try again.");
+          }
         } else {
-          setHistoryError("Unable to load message history. Please try again.");
+          if (status === 403 || status === 404) {
+            setHistoryError("This conversation is unavailable or you do not have access.");
+          } else {
+            setHistoryError("Unable to load message history. Please try again.");
+          }
+          console.error("Failed to load history", err);
         }
-        console.error("Failed to load history", err);
       } finally {
         if (!cancelled) {
           setIsLoadingHistory(false);
@@ -1323,62 +1466,95 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     return () => {
       cancelled = true;
     };
-  }, [conversationId, myPrivateKey, myPublicKey, currentUserId, keysReady, keysRestoredVersion, decryptMessagesBatch, socket, isConnected]);
+  }, [conversationId, siblingConvIdsKey, myPrivateKey, myPublicKey, currentUserId, keysReady, keysRestoredVersion, decryptMessagesBatch, socket, isConnected]);
 
   // ── Load More Messages (Infinite Reverse Pagination) ──────────────────────
   const loadMoreMessages = useCallback(async () => {
     if (isLoadingMore || !hasMoreMessages || !conversationId) return;
-    const oldest = messagesRef.current.find((m) => !m.id.startsWith("optimistic-"));
-    if (!oldest) return;
+
+    const targetConvIds = [conversationId, ...siblingConvIds].filter(Boolean);
+    const cursors = targetConvIds
+      .map((cid) => {
+        const oldestForConv = messagesRef.current.find(
+          (m) => !m.id.startsWith("optimistic-") && (m.conversationId || conversationId) === cid
+        );
+        return oldestForConv ? { cid, cursor: oldestForConv.id } : null;
+      })
+      .filter((item): item is { cid: string; cursor: string } => item !== null);
+
+    if (cursors.length === 0) return;
 
     setIsLoadingMore(true);
     try {
-      const historyRes = await chatService.fetchHistory(conversationId, oldest.id, 30);
-      if (historyRes?.success && historyRes?.data) {
+      const results = await Promise.all(
+        cursors.map(({ cid, cursor }) =>
+          chatService.fetchHistory(cid, cursor, 30).catch(() => null)
+        )
+      );
+
+      const rawBatches: any[][] = [];
+      let anyHasMore = false;
+
+      for (const historyRes of results) {
+        if (!historyRes?.success || !historyRes?.data) continue;
         const rawMessages = Array.isArray(historyRes.data)
           ? historyRes.data
           : historyRes.data.messages;
-
-        if (Array.isArray(rawMessages)) {
-          if (rawMessages.length === 0) {
-            setHasMoreMessages(false);
-            return;
-          }
-
-          if (historyRes.data.hasMore !== undefined) {
-            setHasMoreMessages(historyRes.data.hasMore);
-          } else {
-            setHasMoreMessages(rawMessages.length >= 30);
-          }
-
-          const decryptedOlderBatch = await decryptMessagesBatch(rawMessages);
-
-          setMessages((prev) => {
-            const existingIds = new Set(prev.map((m) => m.id));
-            const newUnique = decryptedOlderBatch.filter((m) => !existingIds.has(m.id));
-            return [...newUnique, ...prev];
-          });
+        if (!Array.isArray(rawMessages) || rawMessages.length === 0) continue;
+        if (rawMessages.some((m: any) => Boolean(m?.ticketId)) && rawBatches.length > 0) continue;
+        rawBatches.push(rawMessages);
+        if (historyRes.data.hasMore !== undefined) {
+          anyHasMore = anyHasMore || Boolean(historyRes.data.hasMore);
+        } else {
+          anyHasMore = anyHasMore || rawMessages.length >= 30;
         }
-      } else {
-        setHasMoreMessages(false);
       }
+
+      if (rawBatches.length === 0) {
+        setHasMoreMessages(false);
+        return;
+      }
+
+      setHasMoreMessages(anyHasMore);
+      const mergedOlder = mergeAndDedupeRawMessages(rawBatches);
+      const decryptedOlderBatch = await decryptMessagesBatch(mergedOlder);
+
+      setMessages((prev) => {
+        const existingIds = new Set(prev.map((m) => m.id));
+        const existingCallIds = new Set(
+          prev.map((m) => extractCallLogId(m)).filter((id): id is string => Boolean(id))
+        );
+        const newUnique = decryptedOlderBatch.filter((m) => {
+          if (existingIds.has(m.id)) return false;
+          const callId = extractCallLogId(m);
+          if (callId && existingCallIds.has(callId)) return false;
+          return true;
+        });
+        return [...newUnique, ...prev];
+      });
     } catch (err) {
       console.error("[useChat] Error loading more messages:", err);
     } finally {
       setIsLoadingMore(false);
     }
-  }, [conversationId, isLoadingMore, hasMoreMessages, decryptMessagesBatch]);
+  }, [conversationId, siblingConvIds, isLoadingMore, hasMoreMessages, decryptMessagesBatch]);
 
   // â”€â”€ Socket: Join Room â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Separate effect so room join doesn't re-fire when keys change
   useEffect(() => {
     if (!socket || !isConnected || !conversationId) return;
 
-    console.log("ðŸ”Œ [Socket] Joining room:", conversationId);
-    socket.emit("chat:join_room", { conversationId });
+    const roomsToJoin = [
+      conversationId,
+      ...(siblingConvIdsKey ? siblingConvIdsKey.split(",").filter(Boolean) : []),
+    ];
+    roomsToJoin.forEach((cid) => {
+      console.log("[Socket] Joining room:", cid);
+      socket.emit("chat:join_room", { conversationId: cid });
+    });
 
     const handleJoinedRoom = (payload: any) => {
-      console.log("âœ… [Socket] Successfully joined room:", payload);
+      console.log("[Socket] Successfully joined room:", payload);
     };
 
     socket.on("chat:joined_room", handleJoinedRoom);
@@ -1386,7 +1562,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     return () => {
       socket.off("chat:joined_room", handleJoinedRoom);
     };
-  }, [socket, isConnected, conversationId]);
+  }, [socket, isConnected, conversationId, siblingConvIdsKey]);
 
   // â”€â”€ Socket: Receive Messages â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Uses refs to always access current keys without re-registering
@@ -1396,15 +1572,37 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     const handleReceiveMessage = async (payload: any) => {
       console.log("ðŸ“¥ [Socket] Received chat:receive_message:", payload);
 
-      if (payload.conversationId !== conversationId) {
+      const incomingSenderId = payload.senderId || payload.sender?.id;
+      const incomingConvId = payload.conversationId;
+      const isKnownConv = Boolean(incomingConvId && allConvIdsRef.current.has(incomingConvId));
+      const isLivePeerSibling = Boolean(
+        !isKnownConv &&
+          !isBizChatRef.current &&
+          !payload.ticketId &&
+          incomingConvId &&
+          activePeerIdRef.current &&
+          incomingSenderId === activePeerIdRef.current
+      );
+
+      if (isLivePeerSibling) {
+        registerPeerConversation(
+          currentUserIdRef.current,
+          activePeerIdRef.current,
+          incomingConvId
+        );
+        allConvIdsRef.current = new Set([...allConvIdsRef.current, incomingConvId]);
+        socket.emit("chat:join_room", { conversationId: incomingConvId });
+      } else if (!isKnownConv) {
         console.log(
-          "âš ï¸ [Socket] Ignored message for different conversation:",
-          payload.conversationId,
+          "[Socket] Ignored message for different conversation:",
+          incomingConvId,
           "Expected:",
           conversationId
         );
         return;
       }
+
+      const incomingCallId = extractCallLogId(payload);
 
       // â”€â”€ FAST PATH: IndexedDB persistent cache â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // If this message was already decrypted in this session (or a previous
@@ -1423,6 +1621,9 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
           const parsed = parseEditedText(cached);
           setMessages((prev) => {
             if (prev.some((m) => m.id === payload.id)) return prev;
+            if (incomingCallId && prev.some((m) => extractCallLogId(m) === incomingCallId)) {
+              return prev;
+            }
             const optimisticIdx = findMatchingOptimisticIndex(prev, payload, myId, parsed.text);
             if (optimisticIdx !== -1) {
               const updated = [...prev];
@@ -1998,6 +2199,9 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               console.log("ðŸ”„ [Socket] Duplicate message by server ID, skipping");
               return prev;
             }
+            if (incomingCallId && prev.some((m) => extractCallLogId(m) === incomingCallId)) {
+              return prev;
+            }
 
             // If quote text missing, check prev state
             if (resolvedReplyTo && !resolvedReplyTo.text && payload.replyToId) {
@@ -2037,6 +2241,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
                 createdAt: payload.createdAt || new Date().toISOString(),
                 mediaUrl: payload.mediaUrl,
                 mediaType: payload.mediaType,
+                fileName: existingOpt?.fileName ?? null,
+                fileSize: existingOpt?.fileSize ?? null,
                 disappearAfterSeconds: payload.disappearAfterSeconds,
                 receipts: mergeReceipts(payload.receipts || [], existingOpt?.receipts),
                 reactions: payload.reactions || existingOpt?.reactions || [],
@@ -2275,6 +2481,8 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
               createdAt: payload.createdAt || existingOpt.createdAt || new Date().toISOString(),
               mediaUrl: payload.mediaUrl || existingOpt.mediaUrl,
               mediaType: payload.mediaType || existingOpt.mediaType,
+              fileName: existingOpt.fileName ?? null,
+              fileSize: existingOpt.fileSize ?? null,
               disappearAfterSeconds: payload.disappearAfterSeconds ?? existingOpt.disappearAfterSeconds,
               receipts: mergeBufferedReceipts(payload.id, payload.receipts || [], existingOpt.receipts),
               reactions: payload.reactions || existingOpt.reactions || [],
@@ -2350,6 +2558,9 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         );
         setMessages((prev) => {
           if (prev.some((m) => m.id === payload.id)) return prev;
+          if (incomingCallId && prev.some((m) => extractCallLogId(m) === incomingCallId)) {
+            return prev;
+          }
 
           const optimisticIdx = findMatchingOptimisticIndex(prev, payload, currentUserIdRef.current);
 
@@ -2370,7 +2581,12 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
           if (optimisticIdx !== -1) {
             const updated = [...prev];
-            updated[optimisticIdx] = newMsg;
+            const existingOpt = prev[optimisticIdx];
+            updated[optimisticIdx] = {
+              ...newMsg,
+              fileName: existingOpt?.fileName ?? null,
+              fileSize: existingOpt?.fileSize ?? null,
+            };
             return updated;
           }
 
@@ -2378,10 +2594,11 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         });
       }
       
+      const msgConvId = payload.conversationId || conversationId;
       // Proactively mark message as delivered whenever received from another participant
       if (senderId !== currentUserIdRef.current && payload.id) {
         socket.emit("chat:mark_delivered", {
-          conversationId,
+          conversationId: msgConvId,
           messageId: payload.id,
         });
       }
@@ -2389,7 +2606,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       // If receiver is actively in the chat and tab is visible, mark conversation as seen immediately
       if (senderId !== currentUserIdRef.current && typeof document !== 'undefined' && document.visibilityState !== 'hidden') {
         socket.emit("chat:mark_conversation_seen", {
-          conversationId,
+          conversationId: msgConvId,
         });
       }
     };
@@ -2720,7 +2937,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       senderRegistrationId?: string;
     }) => {
       console.log("âœ… [E2EE] Received retry_fulfill for message:", payload.messageId);
-      if (payload.conversationId !== conversationId) return;
+      if (!allConvIdsRef.current.has(payload.conversationId)) return;
 
       const privKey = myPrivateKeyRef.current;
       if (!privKey) return;
@@ -2818,7 +3035,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     };
 
     const handleMessageEdited = async (payload: any) => {
-      if (payload.conversationId !== conversationId) return;
+      if (!allConvIdsRef.current.has(payload.conversationId)) return;
       const privKey = myPrivateKeyRef.current;
       const isBiz = isBizChatRef.current;
       const peerId = activePeerIdRef.current || (payload.senderId !== currentUserIdRef.current ? payload.senderId : "");
@@ -2901,7 +3118,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     };
 
     const handleMessageUnsent = (payload: any) => {
-      if (payload.conversationId !== conversationId) return;
+      if (!allConvIdsRef.current.has(payload.conversationId)) return;
       const targetId = payload.messageId || payload.id;
       setMessages((prev) =>
         prev.map((m) =>
@@ -2913,7 +3130,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     };
 
     const handleStatusUpdate = (payload: any) => {
-      if (payload.conversationId !== conversationId) return;
+      if (!allConvIdsRef.current.has(payload.conversationId)) return;
       
       const newDeliveredAt =
         payload.status === 'DELIVERED'
@@ -3008,7 +3225,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     };
 
     const handleConversationStatusUpdate = (payload: any) => {
-      if (payload.conversationId !== conversationId) return;
+      if (!allConvIdsRef.current.has(payload.conversationId)) return;
       if (payload.status !== 'SEEN') return;
 
       // Build a map of messageId -> { seenAt, deliveredAt } from the receipt list
@@ -3081,7 +3298,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       retryId: string;
     }) => {
       console.warn("âŒ› [Socket] Received e2ee:retry_expired:", payload);
-      if (payload.conversationId === conversationId) {
+      if (allConvIdsRef.current.has(payload.conversationId)) {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === payload.messageId
@@ -3104,7 +3321,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       isSenderOnline: boolean;
     }) => {
       console.log("ðŸ”„ [Socket] Received e2ee:manual_resend_initiated:", payload);
-      if (payload.conversationId === conversationId) {
+      if (allConvIdsRef.current.has(payload.conversationId)) {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === payload.messageId
@@ -3224,21 +3441,33 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         return;
       }
 
-      // Find if we have any messages not sent by us that don't have a seenAt receipt
-      const hasUnread = messages.some(m => {
-        if (m.senderId === currentUser) return false;
-        const myReceipt = m.receipts?.find(r => r.userId === currentUser);
-        return !myReceipt?.seenAt;
-      });
+      // Collect the exact conversationIds that have visible unread peer messages
+      const unreadConvIds = new Set<string>();
+      for (const m of messages) {
+        if (m.senderId === currentUser) continue;
+        const myReceipt = m.receipts?.find((r) => r.userId === currentUser);
+        if (!myReceipt?.seenAt) {
+          unreadConvIds.add(m.conversationId || conversationId);
+        }
+      }
 
-      if (hasUnread) {
-        socket.emit("chat:mark_conversation_seen", {
-          conversationId,
-        });
+      if (unreadConvIds.size > 0) {
+        const now = new Date().toISOString();
+        let map: Record<string, string> = {};
         try {
           const raw = localStorage.getItem("lastReadMap") || "{}";
-          const map = JSON.parse(raw);
-          map[conversationId] = new Date().toISOString();
+          map = JSON.parse(raw);
+        } catch {}
+
+        unreadConvIds.forEach((cid) => {
+          socket.emit("chat:mark_conversation_seen", {
+            conversationId: cid,
+          });
+          map[cid] = now;
+          void chatService.markConversationAsRead(cid);
+        });
+
+        try {
           localStorage.setItem("lastReadMap", JSON.stringify(map));
         } catch {}
       }
@@ -3277,7 +3506,19 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       customPeerId?: string
     ) => {
       if (!socket || !isConnected) {
-        console.warn("[useChat] Socket not connected. Message deferred in outbox.");
+        console.warn("[useChat] Socket not connected. Marking optimistic message as failed.");
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === optimisticId
+              ? {
+                  ...m,
+                  status: "FAILED",
+                  uploadProgress: undefined,
+                  uploadError: "Connection lost. Tap Retry to send.",
+                }
+              : m
+          )
+        );
         return;
       }
 
@@ -3646,10 +3887,15 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
             : err?.message || "Failed to send message.");
         toast.error(errMsg);
 
-        // If message was queued in outbox, mark as FAILED instead of deleting
-        if (e2eeOutboxService.getMessage(optimisticId)) {
+        // If message was queued in outbox or is a media attachment, mark as FAILED instead of deleting
+        const hasMediaAttachment = Boolean(mediaUrl);
+        if (e2eeOutboxService.getMessage(optimisticId) || hasMediaAttachment) {
           setMessages((prev) =>
-            prev.map((m) => (m.id === optimisticId ? { ...m, status: "FAILED" } : m))
+            prev.map((m) =>
+              m.id === optimisticId
+                ? { ...m, status: "FAILED", uploadProgress: undefined, uploadError: errMsg }
+                : m
+            )
           );
         } else {
           // Roll back optimistic update on unrecoverable failure
@@ -3724,6 +3970,10 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         replyTo: replyToMessage,
         reactions: [],
         status: "SENDING",
+        uploadProgress: file ? 0 : undefined,
+        uploadError: null,
+        fileName: file?.name ?? null,
+        fileSize: file?.size ?? null,
       };
 
       // Synchronously record optimistic message into messagesRef so immediate socket echoes match without waiting on React render cycles
@@ -3735,25 +3985,67 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
       
       if (file) {
         try {
-          const uploadRes = await uploadMedia(conversationId, file);
+          const uploadRes = await uploadMedia(conversationId, file, {
+            onProgress: (pct) => {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === optimisticId ? { ...m, uploadProgress: pct } : m
+                )
+              );
+            },
+          });
           if (uploadRes.success && uploadRes.mediaUrl) {
             mediaUrl = uploadRes.mediaUrl;
             mediaType = uploadRes.mediaType;
+            failedUploadFilesRef.current.delete(optimisticId);
 
             // Update optimistic message with real uploaded mediaUrl
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === optimisticId ? { ...m, mediaUrl, mediaType } : m
+                m.id === optimisticId
+                  ? { ...m, mediaUrl, mediaType, uploadProgress: 100, uploadError: null }
+                  : m
               )
             );
           } else {
-            setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+            const errMsg = uploadRes.error || "Upload failed. Tap Retry.";
+            failedUploadFilesRef.current.set(optimisticId, {
+              file,
+              text,
+              replyTo: replyToMessage,
+              skipEncryption,
+              currentUserId,
+            });
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === optimisticId
+                  ? { ...m, status: "FAILED", uploadProgress: undefined, uploadError: errMsg }
+                  : m
+              )
+            );
             return;
           }
         } catch (uploadErr) {
           console.error("Failed to upload media:", uploadErr);
-          setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
-          toast.error("Failed to upload file attachment.");
+          const errMsg =
+            uploadErr instanceof Error && uploadErr.message
+              ? uploadErr.message
+              : "Failed to upload file attachment.";
+          failedUploadFilesRef.current.set(optimisticId, {
+            file,
+            text,
+            replyTo: replyToMessage,
+            skipEncryption,
+            currentUserId,
+          });
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === optimisticId
+                ? { ...m, status: "FAILED", uploadProgress: undefined, uploadError: errMsg }
+                : m
+            )
+          );
+          toast.error(errMsg);
           return;
         }
       } else if (text) {
@@ -3766,12 +4058,95 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
 
       await executeEncryptAndSend(optimisticId, text, mediaUrl, mediaType, replyToId);
     },
-    [socket, isConnected, conversationId, myPrivateKey, activePeerId, executeEncryptAndSend]
+    [socket, isConnected, conversationId, myPrivateKey, activePeerId, uploadMedia, executeEncryptAndSend]
   );
 
   // ── Retry Pending / Failed Message ──────────────────────────────────────────
   const retryMessage = useCallback(
     async (optimisticId: string) => {
+      const failedUpload = failedUploadFilesRef.current.get(optimisticId);
+      if (failedUpload) {
+        if (!socket || !isConnected || !conversationId) {
+          toast.error("You are offline. Reconnect and tap Retry.");
+          return;
+        }
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === optimisticId
+              ? { ...m, status: "SENDING", uploadProgress: 0, uploadError: null }
+              : m
+          )
+        );
+        const uploadRes = await uploadMedia(conversationId, failedUpload.file, {
+          onProgress: (pct) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === optimisticId ? { ...m, uploadProgress: pct } : m
+              )
+            );
+          },
+        });
+        if (uploadRes.success && uploadRes.mediaUrl) {
+          failedUploadFilesRef.current.delete(optimisticId);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === optimisticId
+                ? {
+                    ...m,
+                    mediaUrl: uploadRes.mediaUrl,
+                    mediaType: uploadRes.mediaType,
+                    uploadProgress: 100,
+                    uploadError: null,
+                  }
+                : m
+            )
+          );
+          await executeEncryptAndSend(
+            optimisticId,
+            failedUpload.text,
+            uploadRes.mediaUrl,
+            uploadRes.mediaType,
+            failedUpload.replyTo?.id || null
+          );
+        } else {
+          const errMsg = uploadRes.error || "Upload failed. Tap Retry.";
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === optimisticId
+                ? { ...m, status: "FAILED", uploadProgress: undefined, uploadError: errMsg }
+                : m
+            )
+          );
+        }
+        return;
+      }
+
+      // Retry already-uploaded media message that failed at socket send
+      const existingFailed = messagesRef.current.find(
+        (m) =>
+          m.id === optimisticId &&
+          m.status === "FAILED" &&
+          m.mediaUrl &&
+          !m.mediaUrl.startsWith("blob:")
+      );
+      if (existingFailed) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === optimisticId
+              ? { ...m, status: "SENDING", uploadProgress: 100, uploadError: null }
+              : m
+          )
+        );
+        await executeEncryptAndSend(
+          optimisticId,
+          existingFailed.text || "",
+          existingFailed.mediaUrl,
+          existingFailed.mediaType,
+          existingFailed.replyToId || null
+        );
+        return;
+      }
+
       const item = e2eeOutboxService.getMessage(optimisticId);
       if (!item) return;
 
@@ -3791,7 +4166,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         item.peerId
       );
     },
-    [executeEncryptAndSend]
+    [socket, isConnected, conversationId, uploadMedia, executeEncryptAndSend]
   );
 
   const editMessage = useCallback(
@@ -3842,7 +4217,9 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
         nonce = encrypted.nonce;
       }
 
-      socket.emit("chat:edit_message", { messageId, conversationId, ciphertext, nonce });
+      const targetConvId =
+        messagesRef.current.find((m) => m.id === messageId)?.conversationId || conversationId;
+      socket.emit("chat:edit_message", { messageId, conversationId: targetConvId, ciphertext, nonce });
 
       // Persist edited plaintext to memory & IndexedDB immediately so reloads never revert
       const myUid = currentUserIdRef.current || currentUserId;
@@ -3887,7 +4264,9 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
   const unsendMessage = useCallback(
     async (messageId: string) => {
       try {
-        await chatService.unsendMessage(conversationId, messageId);
+        const targetConvId =
+          messagesRef.current.find((m) => m.id === messageId)?.conversationId || conversationId;
+        await chatService.unsendMessage(targetConvId, messageId);
         setMessages((prev) =>
           prev.map((m) =>
             m.id === messageId
@@ -3909,8 +4288,10 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     (messageId: string) => {
       if (!socket || !conversationId) return;
       const myRegId = localStorage.getItem("registrationId");
+      const targetConvId =
+        messagesRef.current.find((m) => m.id === messageId)?.conversationId || conversationId;
       socket.emit("e2ee:manual_resend_request", {
-        conversationId,
+        conversationId: targetConvId,
         messageId,
         recipientRegistrationId: myRegId,
       });
@@ -3942,6 +4323,7 @@ export const useChat = (conversationId: string, currentUserId: string, activePee
     isLoadingMore,
     isLoadingHistory,
     historyError,
+    siblingConversationIds: siblingConvIds,
     // UI considers the chat ready as long as we have our own keys and a valid connection
     isReady: !!(myPrivateKey && isConnected && conversationId),
   };

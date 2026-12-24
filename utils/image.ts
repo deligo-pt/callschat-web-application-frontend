@@ -134,12 +134,34 @@ export function getRawMediaUrl(key?: string | null): string {
  * @param maxDim Maximum width or height (preserves aspect ratio)
  * @param quality JPEG compression quality (0 to 1)
  */
-export async function compressImage(file: File, maxDim = 800, quality = 0.7): Promise<File> {
+export async function compressImage(
+  file: File,
+  maxDim = 800,
+  quality = 0.7,
+  timeoutMs = 8000
+): Promise<File> {
   return new Promise((resolve) => {
-    // If it's not an image (e.g. video/pdf), just return the original file
-    if (!file.type.startsWith('image/')) {
+    // Skip non-images, animated/vector images, and already-small images (< 350 KB)
+    if (
+      !file.type.startsWith('image/') ||
+      file.type === 'image/svg+xml' ||
+      file.type === 'image/gif' ||
+      file.size < 350 * 1024
+    ) {
       return resolve(file);
     }
+
+    let settled = false;
+    const finish = (result: File) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      finish(file);
+    }, timeoutMs);
 
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -164,7 +186,7 @@ export async function compressImage(file: File, maxDim = 800, quality = 0.7): Pr
         canvas.height = height;
 
         const ctx = canvas.getContext('2d');
-        if (!ctx) return resolve(file); // Fallback if canvas is not supported
+        if (!ctx) return finish(file); // Fallback if canvas is not supported
 
         ctx.drawImage(img, 0, 0, width, height);
 
@@ -177,21 +199,21 @@ export async function compressImage(file: File, maxDim = 800, quality = 0.7): Pr
                 type: 'image/jpeg',
                 lastModified: Date.now(),
               });
-              resolve(compressedFile);
+              finish(compressedFile);
             } else {
-              resolve(file); // Fallback
+              finish(file); // Fallback
             }
           },
           'image/jpeg',
           quality
         );
       };
-      
-      img.onerror = () => resolve(file); // Fallback on image load error
+
+      img.onerror = () => finish(file); // Fallback on image load error
       img.src = e.target?.result as string;
     };
-    
-    reader.onerror = () => resolve(file); // Fallback on read error
+
+    reader.onerror = () => finish(file); // Fallback on read error
     reader.readAsDataURL(file);
   });
 }

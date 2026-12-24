@@ -11,6 +11,7 @@ import { UserProvider, useUser } from "@/context/UserContext";
 import { cn } from "@/lib/utils";
 import { useSocket } from "@/components/providers/SocketProvider";
 import { chatService } from "@/services/chat.service";
+import { getPeerConversations, getPeerIdForConversation } from "@/utils/siblingConversations";
 import { Briefcase, CheckCircle2, Contact, Folder, MessageSquare, PhoneCall, Radio, UserCircle2, Users } from "lucide-react";
 import { VerifiedBadge } from "@/components/ui/VerifiedBadge";
 import { useTranslations } from "next-intl";
@@ -62,15 +63,23 @@ function DashboardNavContent({ children }: { children: React.ReactNode }) {
     };
   }, [user?.id]);
 
-  // Clear unread for current conversation when visiting it
+  // Clear unread for current conversation (and any peer sibling threads) when visiting it
   useEffect(() => {
     const activeConvId = pathname.split('/chats/')[1]?.split('?')[0];
     if (activeConvId) {
+      const myId = currentUserIdRef.current;
+      const peerId = myId ? getPeerIdForConversation(myId, activeConvId) : null;
+      const idsToClear = peerId && myId ? getPeerConversations(myId, peerId) : [activeConvId];
       setUnreadMap((prev) => {
-        if (!prev[activeConvId]) return prev;
+        let changed = false;
         const next = { ...prev };
-        delete next[activeConvId];
-        return next;
+        for (const id of [activeConvId, ...idsToClear]) {
+          if (next[id]) {
+            delete next[id];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
       });
     }
   }, [pathname]);
@@ -88,6 +97,16 @@ function DashboardNavContent({ children }: { children: React.ReactNode }) {
 
       const activeConvId = pathnameRef.current.split('/chats/')[1]?.split('?')[0];
       if (activeConvId === convId) return;
+
+      const myId = currentUserIdRef.current;
+      if (activeConvId && myId) {
+        const activePeerId = getPeerIdForConversation(myId, activeConvId);
+        if (activePeerId) {
+          if (activePeerId === senderId || getPeerConversations(myId, activePeerId).includes(convId)) {
+            return;
+          }
+        }
+      }
 
       setUnreadMap((prev) => ({
         ...prev,

@@ -623,17 +623,16 @@ export const useGroupChat = (groupId: string, currentUserId: string) => {
 
           // 3. Process history messages in chronological order
           for (const msg of historyRes.data) {
+            // For edited messages with a new nonce, require matching nonce/ciphertext rather than stale byId cache
+            const isEditedWithNewCipher = Boolean(msg.isEdited && msg.nonce);
+
             // Check local decrypted cache first (Zero-latency, replay-immune across page reloads)
             let text: string | null =
-              (msg.id ? sentPlaintextCacheRef.current.get(msg.id) : null) ||
               (msg.nonce ? sentPlaintextCacheRef.current.get(msg.nonce) : null) ||
               (msg.ciphertext ? sentPlaintextCacheRef.current.get(msg.ciphertext) : null) ||
+              (!isEditedWithNewCipher && msg.id ? sentPlaintextCacheRef.current.get(msg.id) : null) ||
               null;
 
-            if ((!text || !isValidPlaintext(text)) && msg.id) {
-              const cached = await getDecryptedMessage(currentUserId, msg.id);
-              if (cached && isValidPlaintext(cached)) text = cached;
-            }
             if ((!text || !isValidPlaintext(text)) && msg.nonce) {
               const cached = await getDecryptedMessage(currentUserId, `nonce_${msg.nonce}`);
               if (cached && isValidPlaintext(cached)) text = cached;
@@ -642,18 +641,13 @@ export const useGroupChat = (groupId: string, currentUserId: string) => {
               const cached = await getDecryptedMessage(currentUserId, `cipher_${msg.ciphertext}`);
               if (cached && isValidPlaintext(cached)) text = cached;
             }
-
-            // Fast-path / Fail-safe previewText recovery (for both self-sent and peer messages when crypto key is rotating or pending sync)
-            if (!text || !isValidPlaintext(text)) {
-              const preview =
-                msg.previewText ||
-                (msg.systemMetadata as any)?.previewText ||
-                (msg as any).content ||
-                msg.encryptedKeys?.previewText;
-              if (preview && isValidPlaintext(preview)) {
-                text = preview;
-              }
+            if ((!text || !isValidPlaintext(text)) && !isEditedWithNewCipher && msg.id) {
+              const cached = await getDecryptedMessage(currentUserId, msg.id);
+              if (cached && isValidPlaintext(cached)) text = cached;
             }
+
+            // Note: Do NOT short-circuit to 100-char previewText here; let full group/sender-key
+            // decryption run first. Display-only previewText fallback runs after decryption.
 
             if (text && isValidPlaintext(text)) {
               const parsed = parseEditedText(text).text;
@@ -1571,8 +1565,13 @@ export const useGroupChat = (groupId: string, currentUserId: string) => {
 
       if (plainText) {
         const effectiveUserId = currentUserIdRef.current || currentUserId;
+        sentPlaintextCacheRef.current.set(messageId, plainText);
+        if (nonce) sentPlaintextCacheRef.current.set(nonce, plainText);
+        if (ciphertext) sentPlaintextCacheRef.current.set(ciphertext, plainText);
         if (effectiveUserId) {
           void storeDecryptedMessage(effectiveUserId, messageId, plainText);
+          if (nonce) void storeDecryptedMessage(effectiveUserId, `nonce_${nonce}`, plainText);
+          if (ciphertext) void storeDecryptedMessage(effectiveUserId, `cipher_${ciphertext}`, plainText);
         }
         setMessages((prev) =>
           prev.map((m) =>

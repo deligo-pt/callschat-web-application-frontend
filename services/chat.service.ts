@@ -119,10 +119,34 @@ export const chatService = {
     return response.data;
   },
 
-  uploadMedia: async (conversationId: string, file: File) => {
+  uploadMedia: async (
+    conversationId: string,
+    file: File,
+    options?: {
+      onProgress?: (percent: number) => void;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+    }
+  ) => {
     const formData = new FormData();
     formData.append('file', file);
-    const response = await apiClient.post(`/conversations/${conversationId}/upload`, formData);
+    const response = await apiClient.post(
+      `/conversations/${conversationId}/upload`,
+      formData,
+      {
+        timeout: options?.timeoutMs ?? 60_000,
+        signal: options?.signal,
+        onUploadProgress: (progressEvent) => {
+          if (!options?.onProgress) return;
+          const total = progressEvent.total ?? file.size;
+          if (total > 0) {
+            const pct = Math.min(99, Math.round((progressEvent.loaded * 100) / total));
+            options.onProgress(pct);
+          }
+        },
+      }
+    );
+    options?.onProgress?.(100);
     return response.data; // { success, data: { mediaUrl, mediaType } }
   },
 
